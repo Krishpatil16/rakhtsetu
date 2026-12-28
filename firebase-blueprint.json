@@ -1,0 +1,193 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private user account containing role, blood group, biological sex, phone, location, NBTC donation date, onboarding status, and FCM token.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "role": { "type": "string", "enum": ["PATIENT", "DONOR", "HOSPITAL", "ADMIN"] },
+        "bloodGroup": { "type": "string" },
+        "biologicalSex": { "type": "string", "enum": ["MALE", "FEMALE", "OTHER", "UNSET"] },
+        "city": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "available": { "type": "boolean" },
+        "eligibilityStatus": { "type": "string", "enum": ["NOT_SET", "ELIGIBLE", "WAITING_PERIOD", "UNDER_REVIEW", "UNAVAILABLE"] },
+        "lastDonationDateMillis": { "type": "integer" },
+        "lastDonationComponent": { "type": "string" },
+        "onboardingCompleted": { "type": "boolean" },
+        "fcmToken": { "type": "string" },
+        "verified": { "type": "boolean" },
+        "suspended": { "type": "boolean" },
+        "notifyEmergency": { "type": "boolean" },
+        "notifyEmail": { "type": "boolean" },
+        "notifySms": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "role", "bloodGroup", "city", "latitude", "longitude", "available", "eligibilityStatus", "verified", "suspended", "notifyEmergency", "notifyEmail", "notifySms", "createdAt", "updatedAt"]
+    },
+    "DonorPublicProfile": {
+      "title": "Donor Public Profile",
+      "description": "Privacy-safe public donor discovery record with no PII and coarse rounded coordinates.",
+      "type": "object",
+      "properties": {
+        "donorUid": { "type": "string" },
+        "bloodGroup": { "type": "string", "enum": ["O-", "O+", "A-", "A+", "B-", "B+", "AB-", "AB+"] },
+        "city": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "available": { "type": "boolean" },
+        "eligibleNow": { "type": "boolean" },
+        "nextEligibleMillis": { "type": "integer" },
+        "verified": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["donorUid", "bloodGroup", "city", "latitude", "longitude", "available", "eligibleNow", "verified", "updatedAt"]
+    },
+    "BloodRequest": {
+      "title": "Blood Request",
+      "description": "Live emergency or scheduled blood requirement with mutual phone sharing after donor acceptance.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "requesterName": { "type": "string" },
+        "requesterPhone": { "type": "string" },
+        "bloodGroup": { "type": "string", "enum": ["O-", "O+", "A-", "A+", "B-", "B+", "AB-", "AB+"] },
+        "component": { "type": "string", "enum": ["WHOLE_BLOOD", "PACKED_RBC", "PLATELETS", "FRESH_FROZEN_PLASMA"] },
+        "units": { "type": "integer" },
+        "hospitalName": { "type": "string" },
+        "city": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "priority": { "type": "string", "enum": ["RED_CRITICAL", "ORANGE_URGENT", "YELLOW_NORMAL"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "FULFILLED", "CANCELLED", "FLAGGED_CLOSED"] },
+        "notes": { "type": "string" },
+        "aiUrgencySuggestion": { "type": "string" },
+        "aiFraudScore": { "type": "integer" },
+        "aiFraudFlags": { "type": "array" },
+        "matchedDonorCount": { "type": "integer" },
+        "acceptedDonorCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "requesterName", "bloodGroup", "component", "units", "hospitalName", "city", "latitude", "longitude", "priority", "status", "matchedDonorCount", "acceptedDonorCount", "createdAt", "updatedAt"]
+    },
+    "RequestAcceptance": {
+      "title": "Request Acceptance",
+      "description": "Per-donor acceptance subcollection document granting mutual phone coordination with requester.",
+      "type": "object",
+      "properties": {
+        "donorUid": { "type": "string" },
+        "donorName": { "type": "string" },
+        "donorPhone": { "type": "string" },
+        "bloodGroup": { "type": "string" },
+        "city": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACCEPTED", "WITHDRAWN"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["donorUid", "donorName", "donorPhone", "bloodGroup", "city", "status", "createdAt", "updatedAt"]
+    },
+    "DonationRecord": {
+      "title": "Donation Record",
+      "description": "Donor donation history record.",
+      "type": "object",
+      "properties": {
+        "hospitalName": { "type": "string" },
+        "city": { "type": "string" },
+        "bloodGroup": { "type": "string" },
+        "component": { "type": "string" },
+        "units": { "type": "integer" },
+        "donatedAtMillis": { "type": "integer" },
+        "status": { "type": "string", "enum": ["COMPLETED", "PENDING_VERIFICATION", "CANCELLED", "RECORDED"] },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["hospitalName", "city", "bloodGroup", "component", "units", "status", "createdAt", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "App Notification",
+      "description": "In-app emergency coordination alert scoped to a user.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "priority": { "type": "string", "enum": ["RED_CRITICAL", "ORANGE_URGENT", "YELLOW_NORMAL", "INFO"] },
+        "channel": { "type": "string", "enum": ["IN_APP", "FCM", "DIRECT_CALL"] },
+        "read": { "type": "boolean" },
+        "requestId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "priority", "channel", "read", "createdAt", "updatedAt"]
+    },
+    "DonorResponse": {
+      "title": "Donor Response",
+      "description": "Tracks a donor acceptance or rejection of a blood request.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string" },
+        "hospitalName": { "type": "string" },
+        "bloodGroup": { "type": "string" },
+        "component": { "type": "string" },
+        "priority": { "type": "string" },
+        "response": { "type": "string", "enum": ["ACCEPTED", "REJECTED"] },
+        "city": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requestId", "hospitalName", "bloodGroup", "component", "priority", "response", "city", "createdAt", "updatedAt"]
+    },
+    "HospitalInventoryItem": {
+      "title": "Hospital Inventory Item",
+      "description": "Blood bank inventory units managed by hospitals; created unverified until reviewed by admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "hospitalName": { "type": "string" },
+        "city": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "bloodGroup": { "type": "string", "enum": ["O-", "O+", "A-", "A+", "B-", "B+", "AB-", "AB+"] },
+        "component": { "type": "string", "enum": ["WHOLE_BLOOD", "PACKED_RBC", "PLATELETS", "FRESH_FROZEN_PLASMA"] },
+        "unitsAvailable": { "type": "integer" },
+        "verified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "hospitalName", "city", "latitude", "longitude", "bloodGroup", "component", "unitsAvailable", "verified", "createdAt", "updatedAt"]
+    },
+    "AppSiteConfig": {
+      "title": "Global Site Configuration",
+      "description": "Platform toggles managed solely by verified admins.",
+      "type": "object",
+      "properties": {
+        "announcementEnabled": { "type": "boolean" },
+        "announcementText": { "type": "string" },
+        "autoExpandRadius": { "type": "boolean" },
+        "emergencyPopupAlertsEnabled": { "type": "boolean" },
+        "maintenanceNoticeEnabled": { "type": "boolean" },
+        "allowHospitalRegistration": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["announcementEnabled", "announcementText", "autoExpandRadius", "emergencyPopupAlertsEnabled", "maintenanceNoticeEnabled", "allowHospitalRegistration", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" } },
+    "/donor_public/{donorUid}": { "schema": { "$ref": "#/entities/DonorPublicProfile" } },
+    "/users/{userId}/donations/{donationId}": { "schema": { "$ref": "#/entities/DonationRecord" } },
+    "/users/{userId}/notifications/{notificationId}": { "schema": { "$ref": "#/entities/AppNotification" } },
+    "/users/{userId}/donor_responses/{responseId}": { "schema": { "$ref": "#/entities/DonorResponse" } },
+    "/blood_requests/{requestId}": { "schema": { "$ref": "#/entities/BloodRequest" } },
+    "/blood_requests/{requestId}/acceptances/{donorUid}": { "schema": { "$ref": "#/entities/RequestAcceptance" } },
+    "/hospital_inventory/{itemId}": { "schema": { "$ref": "#/entities/HospitalInventoryItem" } },
+    "/app_config/{configId}": { "schema": { "$ref": "#/entities/AppSiteConfig" } }
+  }
+}

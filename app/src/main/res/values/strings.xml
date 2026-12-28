@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">Rakhtsetu</string>
+    <string name="app_tagline">Ek Connection, Kisi Ki Nayi Zindagi.</string>
+    <string name="app_mission">Connecting real blood donors, patients, and hospitals when every second matters.</string>
+    <string name="action_sign_in_google">Continue with Google</string>
+    <string name="action_sign_out">Sign out</string>
+    <string name="clinical_safety_notice">Always confirm blood grouping, Rh typing, and donor eligibility with a licensed hospital blood bank before transfusion.</string>
+    <string name="cd_hero_banner">Rakhtsetu bridge connecting donors and patients</string>
+    <string name="cd_awareness_banner">Voluntary blood donation awareness illustration</string>
+    <string name="cd_hospital_network">Connected hospitals and blood banks network</string>
+    <string name="cd_app_logo">Rakhtsetu logo</string>
+    <string name="maps_key_setup_hint">Add MAPS_API_KEY in AI Studio Secrets to enable interactive street map tiles. Directions still open directly in Google Maps.</string>
+</resources>
