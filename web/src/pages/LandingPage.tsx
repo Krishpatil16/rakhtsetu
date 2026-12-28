@@ -5,6 +5,7 @@ import { SAFETY_TIPS } from "../data/education";
 import { AppSiteConfig, SiteMediaItem, SiteReview } from "../lib/types";
 import { PrivacyModal } from "../components/PrivacyModal";
 import { ThemeMode, ThemeToggle } from "../components/ThemeToggle";
+import { LanguageSwitcher, useLang } from "../lib/i18n";
 import { listContainerVariants, listItemVariants } from "../components/Motion";
 
 interface Props {
@@ -18,6 +19,7 @@ interface Props {
 }
 
 export const LandingPage: React.FC<Props> = ({ siteConfig, reviews, media, theme, onToggleTheme, onGoogleSignIn, authError }) => {
+  const { t } = useLang();
   const [loading, setLoading] = useState(false);
   const [showPrivacy, setShowPrivacy] = useState(false);
 
@@ -54,7 +56,10 @@ export const LandingPage: React.FC<Props> = ({ siteConfig, reviews, media, theme
             <p className="text-xs text-muted">{siteConfig.tagline}</p>
           </div>
         </div>
-        <ThemeToggle theme={theme} onToggle={onToggleTheme} compact />
+        <div className="row" style={{ gap: 8 }}>
+          <LanguageSwitcher compact />
+          <ThemeToggle theme={theme} onToggle={onToggleTheme} compact />
+        </div>
       </div>
 
       {/* Hero Card */}
@@ -86,10 +91,10 @@ export const LandingPage: React.FC<Props> = ({ siteConfig, reviews, media, theme
             <Users size={22} />
           </div>
           <div>
-            <h2 style={{ fontSize: 22 }}>Donor & Patient</h2>
+            <h2 style={{ fontSize: 22 }}>{t("landingDonorTitle")}</h2>
             <p className="text-xs" style={{ opacity: 0.88 }}>
               {siteConfig.allowPublicRegistration
-                ? "Sign in once, then donate or post an urgent blood request"
+                ? t("landingDonorSub")
                 : "Sign in with an existing registered account"}
             </p>
           </div>
@@ -106,7 +111,7 @@ export const LandingPage: React.FC<Props> = ({ siteConfig, reviews, media, theme
             </>
           ) : (
             <>
-              <LogIn size={19} /> Continue with Google
+              <LogIn size={19} /> {t("landingGoogleBtn")}
             </>
           )}
         </motion.button>
@@ -130,8 +135,8 @@ export const LandingPage: React.FC<Props> = ({ siteConfig, reviews, media, theme
           <div className="row flex-1">
             <Building2 size={20} style={{ color: "var(--muted)", flexShrink: 0 }} />
             <div>
-              <div className="fw-bold text-sm">Hospital / Blood Bank</div>
-              <div className="text-xs text-muted">Track blood storage and alert nearby donors</div>
+              <div className="fw-bold text-sm">{t("landingHospitalTitle")}</div>
+              <div className="text-xs text-muted">{t("landingHospitalSub")}</div>
             </div>
           </div>
           <button
@@ -139,7 +144,7 @@ export const LandingPage: React.FC<Props> = ({ siteConfig, reviews, media, theme
             disabled={loading}
             onClick={() => handleSignIn("HOSPITAL")}
           >
-            Sign in
+            {t("landingSignIn")}
           </button>
         </div>
       )}
@@ -171,7 +176,7 @@ export const LandingPage: React.FC<Props> = ({ siteConfig, reviews, media, theme
       {/* Safety Tips */}
       {siteConfig.showSafetyTips && (
         <>
-          <h3 style={{ marginTop: 6 }}>Good to know</h3>
+          <h3 style={{ marginTop: 6 }}>{t("landingGoodToKnow")}</h3>
           <div className="stack-sm">
             {SAFETY_TIPS.slice(0, 3).map((tip) => (
               <div key={tip.title} className="card row" style={{ alignItems: "flex-start" }}>
@@ -207,9 +212,7 @@ export const LandingPage: React.FC<Props> = ({ siteConfig, reviews, media, theme
       {/* Clinical Notice */}
       <div className="banner banner-brand">
         <ShieldCheck size={18} style={{ color: "var(--brand)", flexShrink: 0 }} />
-        <p className="text-xs">
-          Always confirm blood grouping, Rh typing, and donor eligibility with a licensed hospital blood bank before transfusion.
-        </p>
+        <p className="text-xs">{t("landingDisclaimer")}</p>
       </div>
 
       <div className="row" style={{ justifyContent: "center", gap: 14, paddingTop: 6 }}>

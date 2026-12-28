@@ -157,8 +157,9 @@ export interface MergedHospital extends HospitalEntry {
 
 /**
  * Merges verified registered Rakhtsetu hospitals + built-in directory hospitals
- * (+ optional live OSM results), deduplicates, filters by query, and sorts with
- * verified registered hospitals & nearest distances first.
+ * (+ optional live OSM results), deduplicates, filters strictly by distance/city
+ * (unless user explicitly searches or selects All India), and sorts nearest-first
+ * with verified registered hospitals prioritized strictly within the same ~60 km area.
  */
 export function getNearbyHospitals(params: {
   city: string;
@@ -168,8 +169,20 @@ export function getNearbyHospitals(params: {
   liveOsm?: HospitalEntry[];
   search?: string;
   maxDistanceKm?: number;
+  includeAllIndia?: boolean;
+  excludeHospitalUid?: string;
 }): MergedHospital[] {
-  const { city, lat, lon, registered, liveOsm = [], search = "", maxDistanceKm = 120 } = params;
+  const {
+    city,
+    lat,
+    lon,
+    registered,
+    liveOsm = [],
+    search = "",
+    maxDistanceKm = 80,
+    includeAllIndia = false,
+    excludeHospitalUid = "",
+  } = params;
   const q = (search || "").trim().toLowerCase();
   const cityLower = (city || "").trim().toLowerCase();
 
@@ -177,6 +190,9 @@ export function getNearbyHospitals(params: {
   const all: MergedHospital[] = [];
 
   const pushEntry = (entry: HospitalEntry) => {
+    if (excludeHospitalUid && entry.source === "REGISTERED" && entry.hospitalUid === excludeHospitalUid) {
+      return;
+    }
     const key = `${(entry.name || "").trim().toLowerCase()}|${(entry.city || "").trim().toLowerCase()}`;
     if (seen.has(key)) return;
     seen.add(key);
@@ -184,30 +200,30 @@ export function getNearbyHospitals(params: {
     const hasCoords = lat !== 0 && lon !== 0 && entry.latitude !== 0 && entry.longitude !== 0;
     const dist = hasCoords ? haversineKm(lat, lon, entry.latitude, entry.longitude) : Infinity;
 
+    const entryCity = (entry.city || "").toLowerCase();
     const cityMatches =
-      cityLower &&
-      ((entry.city || "").toLowerCase().includes(cityLower) ||
-        cityLower.includes((entry.city || "").toLowerCase()) ||
+      Boolean(cityLower) &&
+      (entryCity.includes(cityLower) ||
+        cityLower.includes(entryCity) ||
         (entry.address || "").toLowerCase().includes(cityLower));
 
     if (q) {
       const hay = `${entry.name} ${entry.city} ${entry.state} ${entry.address}`.toLowerCase();
       if (!hay.includes(q)) return;
-    } else if (hasCoords || cityLower) {
+    } else if (!includeAllIndia && (hasCoords || cityLower)) {
       const closeEnough = Number.isFinite(dist) && dist <= maxDistanceKm;
-      if (!cityMatches && !closeEnough && entry.source !== "REGISTERED") return;
+      if (!cityMatches && !closeEnough) return;
     }
 
     all.push({ ...entry, distanceKm: dist });
   };
 
-  // Prioritize verified registered hospitals first
   registered.forEach(pushEntry);
   INDIA_HOSPITALS.forEach(pushEntry);
   liveOsm.forEach(pushEntry);
 
-  // If searching and nothing matched nearby, widen to full directory
-  if (all.length === 0 && !q) {
+  // Fallback only if local city had zero entries and user isn't searching
+  if (all.length === 0 && !q && !includeAllIndia) {
     INDIA_HOSPITALS.slice(0, 12).forEach((entry) => {
       const hasCoords = lat !== 0 && lon !== 0 && entry.latitude !== 0 && entry.longitude !== 0;
       const dist = hasCoords ? haversineKm(lat, lon, entry.latitude, entry.longitude) : Infinity;
@@ -216,11 +232,21 @@ export function getNearbyHospitals(params: {
   }
 
   return all.sort((a, b) => {
-    // Verified registered hospitals always bubble up within their area
+    const aNear = Number.isFinite(a.distanceKm) && a.distanceKm <= 60;
+    const bNear = Number.isFinite(b.distanceKm) && b.distanceKm <= 60;
     const aReg = a.source === "REGISTERED" && a.verified ? 0 : 1;
     const bReg = b.source === "REGISTERED" && b.verified ? 0 : 1;
-    if (aReg !== bReg && (a.distanceKm <= 60 || b.distanceKm <= 60)) return aReg - bReg;
-    if (Number.isFinite(a.distanceKm) && Number.isFinite(b.distanceKm)) return a.distanceKm - b.distanceKm;
+    // Verified registered hospitals bubble up ONLY when BOTH are within the local ~60 km radius.
+    // A verified hospital 1,000+ km away must NEVER jump above a local 0–20 km hospital.
+    if (aNear && bNear && aReg !== bReg) return aReg - bReg;
+    if (Number.isFinite(a.distanceKm) && Number.isFinite(b.distanceKm)) {
+      if (Math.abs(a.distanceKm - b.distanceKm) > 0.05) return a.distanceKm - b.distanceKm;
+    } else if (Number.isFinite(a.distanceKm)) {
+      return -1;
+    } else if (Number.isFinite(b.distanceKm)) {
+      return 1;
+    }
+    if (aReg !== bReg) return aReg - bReg;
     return (a.name || "").localeCompare(b.name || "");
   });
 }

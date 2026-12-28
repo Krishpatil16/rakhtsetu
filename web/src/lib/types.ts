@@ -137,6 +137,19 @@ export function getHospitalAccessStatus(profile: UserProfile | null): HospitalVe
   return "PENDING";
 }
 
+/**
+ * Only treat a hospital as "pending verification" AFTER it has actually completed
+ * & submitted the onboarding form (name, phone, city, address, license).
+ */
+export function isPendingHospitalVerification(profile: UserProfile | null | undefined): boolean {
+  return Boolean(
+    profile &&
+      profile.role === "HOSPITAL" &&
+      profile.onboardingCompleted === true &&
+      getHospitalAccessStatus(profile) === "PENDING"
+  );
+}
+
 export interface DonorPublicProfile {
   id: string;
   donorUid: string;
@@ -239,6 +252,8 @@ export interface HospitalInventoryItem {
   component: BloodComponent;
   unitsAvailable: number;
   verified: boolean;
+  expiryDateMillis?: number;
+  batchCode?: string;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }

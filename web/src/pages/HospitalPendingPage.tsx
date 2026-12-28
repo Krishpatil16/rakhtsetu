@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { motion } from "framer-motion";
 import { Building2, Clock, LogOut, MapPin, Phone, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
 import { getHospitalAccessStatus, UserProfile } from "../lib/types";
+import { LanguageSwitcher, useLang } from "../lib/i18n";
 import { ThemeMode, ThemeToggle } from "../components/ThemeToggle";
 import { EASE_OUT } from "../components/Motion";
 
@@ -14,6 +15,7 @@ interface Props {
 }
 
 export const HospitalPendingPage: React.FC<Props> = ({ profile, theme, onToggleTheme, onResubmit, onSignOut }) => {
+  const { t } = useLang();
   const status = getHospitalAccessStatus(profile);
   const isRejected = status === "REJECTED";
   const [editing, setEditing] = useState(isRejected);
@@ -41,7 +43,10 @@ export const HospitalPendingPage: React.FC<Props> = ({ profile, theme, onToggleT
             Rakhtsetu Hospital Portal
           </span>
         </div>
-        <ThemeToggle theme={theme} onToggle={onToggleTheme} compact />
+        <div className="row" style={{ gap: 8 }}>
+          <LanguageSwitcher compact />
+          <ThemeToggle theme={theme} onToggle={onToggleTheme} compact />
+        </div>
       </div>
 
       <motion.div
@@ -66,15 +71,15 @@ export const HospitalPendingPage: React.FC<Props> = ({ profile, theme, onToggleT
             {isRejected ? <XCircle size={34} /> : <Clock size={34} />}
           </div>
           <span className={`badge ${isRejected ? "badge-critical" : "badge-urgent"}`}>
-            {isRejected ? "Verification Rejected" : "Pending Admin Verification"}
+            {isRejected ? "Verification Rejected" : t("pendingBadge")}
           </span>
           <h1 style={{ fontSize: 24 }}>
-            {isRejected ? "Changes Needed for Approval" : "Admin Verification ka Wait Karein"}
+            {isRejected ? "Changes Needed for Approval" : t("pendingTitle")}
           </h1>
           <p className="text-sm text-muted" style={{ maxWidth: 440, lineHeight: 1.55 }}>
             {isRejected
               ? "Admin ne aapki hospital verification request reject ki hai. Details update karke dobara submit karein."
-              : "Aapka hospital account register ho chuka hai! Security ke liye, blood storage, patient requests aur donor bookings unlock hone se pehle Admin verification zaroori hai. Approve hote hi ye screen automatically open ho jayegi."}
+              : t("pendingSub")}
           </p>
         </div>
 
@@ -122,7 +127,11 @@ export const HospitalPendingPage: React.FC<Props> = ({ profile, theme, onToggleT
               {!isRejected && (
                 <button className="btn btn-outline flex-1" onClick={() => setEditing(false)}>Cancel</button>
               )}
-              <button className="btn btn-brand flex-1" disabled={saving || phone.replace(/\D/g, "").length < 10} onClick={handleSubmit}>
+              <button
+                className="btn btn-brand flex-1"
+                disabled={saving || address.trim().length < 5 || phone.replace(/\D/g, "").length < 10}
+                onClick={handleSubmit}
+              >
                 {saving ? "Submitting..." : isRejected ? "Resubmit for Verification" : "Update Details"}
               </button>
             </div>

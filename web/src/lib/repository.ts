@@ -4,6 +4,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   increment,
   limit,
   onSnapshot,
@@ -16,8 +17,10 @@ import {
   arrayUnion,
   arrayRemove,
 } from "firebase/firestore";
+import { deleteUser, signOut } from "firebase/auth";
 import { auth, db, isAuthorizedAdmin } from "./firebase";
-import { coarsenCoordinate, isEligibleByDate, nextEligibleDateMillis } from "./bloodEngine";
+import { checkDonorCanAccept, coarsenCoordinate, isEligibleByDate, nextEligibleDateMillis } from "./bloodEngine";
+import { reportError } from "./logger";
 import {
   AppNotification,
   AppSiteConfig,
@@ -78,23 +81,24 @@ async function appendAudit(uid: string, action: string, entityType: string, enti
       summary: summary.slice(0, 300),
       createdAt: serverTimestamp(),
     });
-  } catch {
-    // Non-blocking audit log write
+  } catch (e) {
+    reportError("appendAudit", e);
   }
 }
 
-export async function ensureUserProfile(displayName: string, email: string, preferredRole: UserRole = "PATIENT") {
+export async function ensureUserProfile(displayName: string, email: string) {
   const uid = requireUid();
   const ref = doc(db, "users", uid);
   const snap = await getDoc(ref);
   if (!snap.exists()) {
-    const safeRole: UserRole = preferredRole === "ADMIN" ? "PATIENT" : preferredRole;
+    // Always start new accounts as PATIENT with onboardingCompleted: false.
+    // A user only becomes role: "HOSPITAL" once they actually submit the hospital verification form.
     await setDoc(ref, {
       userId: uid,
       displayName: (displayName.trim() || "Rakhtsetu Member").slice(0, 100),
       email: email.trim().slice(0, 160),
       phone: "",
-      role: safeRole,
+      role: "PATIENT",
       bloodGroup: "",
       biologicalSex: "UNSET",
       city: "",
@@ -519,11 +523,11 @@ export async function updateRequestStatus(requestId: string, status: RequestStat
 
 export async function acceptBloodRequest(req: BloodRequest, donor: UserProfile) {
   const uid = requireUid();
-  if (req.userId === uid) throw new Error("You cannot accept your own request.");
-  const safePhone = String(donor.phone || "").trim();
-  if (safePhone.replace(/\D/g, "").length < 10) {
-    throw new Error("Add a 10-digit phone number in Profile first so the requester can call you.");
+  const guard = checkDonorCanAccept({ ...donor, userId: uid }, req);
+  if (!guard.allowed) {
+    throw new Error(guard.reason);
   }
+  const safePhone = String(donor.phone || "").trim();
   const reqRef = doc(db, "blood_requests", req.id);
   const accRef = doc(db, "blood_requests", req.id, "acceptances", uid);
   const existing = await getDoc(accRef);
@@ -669,9 +673,11 @@ export async function addHospitalInventory(params: {
   bloodGroup: string;
   component: BloodComponent;
   unitsAvailable: number;
+  expiryDateMillis?: number;
+  batchCode?: string;
 }) {
   const uid = requireUid();
-  await setDoc(doc(collection(db, "hospital_inventory")), {
+  const payload: Record<string, unknown> = {
     userId: uid,
     hospitalName: params.hospitalName.trim().slice(0, 140),
     city: params.city.slice(0, 100),
@@ -683,7 +689,84 @@ export async function addHospitalInventory(params: {
     verified: false,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
-  });
+  };
+  if (typeof params.expiryDateMillis === "number" && Number.isFinite(params.expiryDateMillis) && params.expiryDateMillis > 0) {
+    payload.expiryDateMillis = Math.min(4102444800000, Math.floor(params.expiryDateMillis));
+  }
+  if (params.batchCode && params.batchCode.trim()) {
+    payload.batchCode = params.batchCode.trim().slice(0, 40);
+  }
+  await setDoc(doc(collection(db, "hospital_inventory")), payload);
+}
+
+/**
+ * DPDP Act 2023 Right to Erasure: purges the signed-in user's owned documents
+ * (respecting immutable completed audit records) and deletes their Auth account.
+ */
+export async function deleteMyAccountData() {
+  const currentUser = auth.currentUser;
+  if (!currentUser) throw new Error("Not signed in.");
+  const uid = currentUser.uid;
+
+  // Delete subcollections owned by this user first
+  const subcollections = ["donations", "notifications", "donor_responses", "reports"];
+  for (const sub of subcollections) {
+    try {
+      const snap = await getDocs(collection(db, "users", uid, sub));
+      await Promise.allSettled(snap.docs.map((d) => deleteDoc(d.ref)));
+    } catch {
+      // continue best-effort cleanup
+    }
+  }
+
+  // Delete user's own blood requests and their private contact docs
+  try {
+    const reqs = await getDocs(query(collection(db, "blood_requests"), where("userId", "==", uid), limit(100)));
+    await Promise.allSettled(
+      reqs.docs.flatMap((d) => [
+        deleteDoc(doc(db, "blood_requests", d.id, "contact", "details")),
+        deleteDoc(d.ref),
+      ])
+    );
+  } catch {
+    // continue
+  }
+
+  // Delete uncompleted donation booking requests (completed records stay immutable for hospital audit)
+  try {
+    const dons = await getDocs(query(collection(db, "donation_requests"), where("donorUid", "==", uid), limit(100)));
+    const deletable = dons.docs.filter((d) => ["PENDING", "CANCELLED", "REJECTED"].includes(String(d.data().status || "")));
+    await Promise.allSettled(deletable.map((d) => deleteDoc(d.ref)));
+  } catch {
+    // continue
+  }
+
+  // Delete user's own hospital inventory items if any
+  try {
+    const inv = await getDocs(query(collection(db, "hospital_inventory"), where("userId", "==", uid), limit(100)));
+    await Promise.allSettled(inv.docs.map((d) => deleteDoc(d.ref)));
+  } catch {
+    // continue
+  }
+
+  // Delete public projections & primary profile
+  await Promise.allSettled([
+    deleteDoc(doc(db, "donor_public", uid)),
+    deleteDoc(doc(db, "hospitals_public", uid)),
+  ]);
+  await deleteDoc(doc(db, "users", uid));
+
+  // Delete Firebase Auth user (may require recent login)
+  try {
+    await deleteUser(currentUser);
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code || "";
+    if (code === "auth/requires-recent-login") {
+      await signOut(auth);
+      throw new Error("Aapka Firestore data delete ho gaya. Login account hatane ke liye ek baar dubara sign-in karke Delete dabayein.");
+    }
+    throw err;
+  }
 }
 
 export async function updateInventoryUnits(itemId: string, newUnits: number) {
@@ -1034,6 +1117,8 @@ export async function adminUpdateUserProfile(
     longitude: number;
     available: boolean;
     verified: boolean;
+    hospitalAddress?: string;
+    hospitalLicense?: string;
   }
 ) {
   const adminUid = requireAdminUid();
@@ -1044,8 +1129,7 @@ export async function adminUpdateUserProfile(
   const status: EligibilityStatus =
     safeRole === "HOSPITAL" ? "UNAVAILABLE" : !safeBg ? "NOT_SET" : safeAvail ? "ELIGIBLE" : "UNAVAILABLE";
 
-  const batch = writeBatch(db);
-  batch.update(doc(db, "users", targetUid), {
+  const userPayload: Record<string, unknown> = {
     displayName: params.displayName.trim().slice(0, 100),
     email: params.email.trim().slice(0, 160),
     phone: params.phone.trim().slice(0, 24),
@@ -1059,9 +1143,41 @@ export async function adminUpdateUserProfile(
     eligibilityStatus: status,
     verified: params.verified,
     updatedAt: serverTimestamp(),
-  });
+  };
 
-  if (safeRole !== "HOSPITAL" && safeBg && params.city) {
+  if (safeRole === "HOSPITAL") {
+    if (params.hospitalAddress !== undefined) userPayload.hospitalAddress = params.hospitalAddress.trim().slice(0, 200);
+    if (params.hospitalLicense !== undefined) userPayload.hospitalLicense = params.hospitalLicense.trim().slice(0, 80);
+    userPayload.hospitalStatus = params.verified ? "APPROVED" : "PENDING";
+  }
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, "users", targetUid), userPayload);
+
+  if (safeRole === "HOSPITAL" && params.city) {
+    const hospRef = doc(db, "hospitals_public", targetUid);
+    const existingHosp = await getDoc(hospRef);
+    const prevState = existingHosp.exists() ? String(existingHosp.data().state || "") : "";
+    const prevAddr = existingHosp.exists() ? String(existingHosp.data().address || "") : "";
+    const prevLic = existingHosp.exists() ? String(existingHosp.data().licenseNumber || "") : "";
+    batch.set(
+      hospRef,
+      {
+        hospitalUid: targetUid,
+        hospitalName: (params.displayName.trim() || "Hospital").slice(0, 140),
+        city: params.city.trim().slice(0, 80),
+        state: prevState,
+        address: (params.hospitalAddress !== undefined ? params.hospitalAddress.trim() : prevAddr).slice(0, 200),
+        licenseNumber: (params.hospitalLicense !== undefined ? params.hospitalLicense.trim() : prevLic).slice(0, 80),
+        latitude: params.latitude,
+        longitude: params.longitude,
+        verified: params.verified,
+        acceptingDonations: params.verified,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } else if (safeRole !== "HOSPITAL" && safeBg && params.city) {
     batch.set(
       doc(db, "donor_public", targetUid),
       {
@@ -1105,6 +1221,7 @@ export async function adminDeleteUser(targetUid: string) {
   const batch = writeBatch(db);
   batch.delete(doc(db, "users", targetUid));
   batch.delete(doc(db, "donor_public", targetUid));
+  batch.delete(doc(db, "hospitals_public", targetUid));
   await batch.commit();
   await appendAudit(adminUid, "ADMIN_USER_DELETED", "USER", targetUid, "Deleted user record");
 }
@@ -1123,8 +1240,20 @@ export async function adminUpdateRequestStatus(requestId: string, status: Reques
 
 export async function adminDeleteRequest(requestId: string) {
   const adminUid = requireAdminUid();
+  // Clean up subcollections first so no orphan private contact or acceptance records remain
+  try {
+    await deleteDoc(doc(db, "blood_requests", requestId, "contact", "details"));
+  } catch (e) {
+    reportError("adminDeleteRequest:contact", e);
+  }
+  try {
+    const accSnap = await getDocs(collection(db, "blood_requests", requestId, "acceptances"));
+    await Promise.allSettled(accSnap.docs.map((d) => deleteDoc(d.ref)));
+  } catch (e) {
+    reportError("adminDeleteRequest:acceptances", e);
+  }
   await deleteDoc(doc(db, "blood_requests", requestId));
-  await appendAudit(adminUid, "ADMIN_REQUEST_DELETED", "BLOOD_REQUEST", requestId, "Deleted request");
+  await appendAudit(adminUid, "ADMIN_REQUEST_DELETED", "BLOOD_REQUEST", requestId, "Deleted request + subcollections");
 }
 
 export async function adminVerifyInventory(itemId: string, verified: boolean) {
@@ -1176,8 +1305,10 @@ export async function adminReviewHospitalVerification(
   const note = adminNote.trim().slice(0, 400);
 
   const userRef = doc(db, "users", hospitalUid);
-  const userSnap = await getDoc(userRef);
+  const hospPubRef = doc(db, "hospitals_public", hospitalUid);
+  const [userSnap, hospPubSnap] = await Promise.all([getDoc(userRef), getDoc(hospPubRef)]);
   const uData = userSnap.exists() ? userSnap.data() : {};
+  const existingState = hospPubSnap.exists() ? String(hospPubSnap.data().state || "") : "";
 
   const batch = writeBatch(db);
   batch.update(userRef, {
@@ -1188,12 +1319,12 @@ export async function adminReviewHospitalVerification(
   });
 
   batch.set(
-    doc(db, "hospitals_public", hospitalUid),
+    hospPubRef,
     {
       hospitalUid,
       hospitalName: String(uData.displayName || "Hospital").slice(0, 140),
       city: String(uData.city || "").slice(0, 80),
-      state: "",
+      state: existingState,
       address: String(uData.hospitalAddress || "").slice(0, 200),
       licenseNumber: String(uData.hospitalLicense || "").slice(0, 80),
       latitude: Number(uData.latitude || 0),
@@ -1237,18 +1368,47 @@ export async function hospitalRespondToPatientRequest(
   req: BloodRequest,
   hospital: UserProfile,
   response: HospitalFulfillmentStatus,
-  hospitalNote: string
+  hospitalNote: string,
+  myInventory: HospitalInventoryItem[] = []
 ) {
   const uid = requireUid();
-  const note = hospitalNote.trim().slice(0, 400);
+  const hPhone = (hospital.phone || "").trim();
+  const hPhoneValid = hPhone.replace(/\D/g, "").length >= 10;
+  let note = hospitalNote.trim().slice(0, 340);
+  if (response === "ACCEPTED" && hPhoneValid && !note.includes(hPhone)) {
+    note = `${note ? `${note} ` : ""}Blood bank phone: ${hPhone}`.slice(0, 400);
+  }
   const nextScope: RequestTargetScope = response === "UNAVAILABLE" ? "BOTH" : req.targetScope || "BOTH";
 
-  await updateDoc(doc(db, "blood_requests", req.id), {
+  const batch = writeBatch(db);
+  batch.update(doc(db, "blood_requests", req.id), {
     hospitalFulfillmentStatus: response,
     hospitalNote: note,
     targetScope: nextScope,
     updatedAt: serverTimestamp(),
   });
+
+  // Deduct units atomically from hospital's matching non-expired stock when accepting an in-stock request
+  let deductedUnits = 0;
+  if (response === "ACCEPTED" && myInventory.length > 0) {
+    const now = Date.now();
+    const match = myInventory.find(
+      (inv) =>
+        inv.userId === uid &&
+        inv.bloodGroup === req.bloodGroup &&
+        inv.component === req.component &&
+        inv.unitsAvailable >= req.units &&
+        !(typeof inv.expiryDateMillis === "number" && inv.expiryDateMillis > 0 && inv.expiryDateMillis < now)
+    );
+    if (match) {
+      deductedUnits = Math.max(1, req.units || 1);
+      batch.update(doc(db, "hospital_inventory", match.id), {
+        unitsAvailable: increment(-deductedUnits),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+  await batch.commit();
 
   // Notify BOTH patient AND hospital in real time
   const hName = (hospital.displayName || req.hospitalName || "Hospital").slice(0, 80);
@@ -1279,7 +1439,7 @@ export async function hospitalRespondToPatientRequest(
           : `Request forwarded to nearby donors`,
       body:
         response === "ACCEPTED"
-          ? `Patient ${req.requesterName} has been notified to contact your hospital.`
+          ? `Patient ${req.requesterName} notified.${deductedUnits > 0 ? ` Deducted -${deductedUnits}u from your storage.` : ""}`
           : `Marked unavailable for ${req.bloodGroup} (${req.units}u). Nearby compatible donors can now respond.`,
       priority: "INFO",
       channel: "IN_APP",
@@ -1289,6 +1449,7 @@ export async function hospitalRespondToPatientRequest(
       updatedAt: serverTimestamp(),
     }),
   ]);
+  return { deductedUnits };
 }
 
 // ===== VOLUNTARY BLOOD DONATION REQUESTS (Donor → Hospital → Blood Storage) =====

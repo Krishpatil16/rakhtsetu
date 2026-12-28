@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Droplet, LocateFixed, MapPin } from "lucide-react";
 import { BiologicalSex, BLOOD_GROUPS, UserProfile, UserRole } from "../lib/types";
+import { LanguageSwitcher, useLang } from "../lib/i18n";
 import { nearestCity } from "../data/cities";
 import { CityPickerModal } from "../components/CityPickerModal";
 
@@ -35,10 +36,11 @@ export const OnboardingPage: React.FC<Props> = ({
   onComplete,
   onToast,
 }) => {
-  const [role, setRole] = useState<UserRole | "">(
-    roleHint === "HOSPITAL" && allowHospitalRegistration ? "HOSPITAL" : ""
-  );
-  const [displayName, setDisplayName] = useState(profile.displayName || "");
+  const { t } = useLang();
+  const initialHospital = roleHint === "HOSPITAL" && allowHospitalRegistration;
+  const [role, setRole] = useState<UserRole | "">(initialHospital ? "HOSPITAL" : "");
+  // Don't pre-fill a hospital's name with the owner's personal Google name
+  const [displayName, setDisplayName] = useState(initialHospital ? "" : profile.displayName || "");
   const [phone, setPhone] = useState(profile.phone || "");
   const [bloodGroup, setBloodGroup] = useState("");
   const [sex, setSex] = useState<BiologicalSex | "">("");
@@ -55,15 +57,28 @@ export const OnboardingPage: React.FC<Props> = ({
 
   const isHospital = role === "HOSPITAL";
   const phoneDigits = phone.replace(/\D/g, "");
+  const phoneLooksFake = phoneDigits.length >= 10 && /^(\d)\1+$/.test(phoneDigits);
+  const phoneValid = phoneDigits.length >= 10 && phoneDigits.length <= 13 && !phoneLooksFake;
   const lastDonationMillis = !neverDonated && lastDateStr ? new Date(lastDateStr).getTime() : 0;
   const canSubmit =
     !busy &&
     Boolean(role) &&
     displayName.trim().length >= 2 &&
-    phoneDigits.length >= 10 &&
+    phoneValid &&
     Boolean(city) &&
     lat !== 0 &&
-    (isHospital || (Boolean(bloodGroup) && Boolean(sex) && (neverDonated || lastDonationMillis > 0)));
+    (isHospital
+      ? hospitalAddress.trim().length >= 5
+      : Boolean(bloodGroup) && Boolean(sex) && (neverDonated || lastDonationMillis > 0));
+
+  const switchRole = (next: UserRole) => {
+    setRole(next);
+    if (next === "HOSPITAL" && displayName.trim() === (profile.displayName || "").trim()) {
+      setDisplayName("");
+    } else if (next !== "HOSPITAL" && !displayName.trim() && profile.displayName) {
+      setDisplayName(profile.displayName);
+    }
+  };
 
   const useGps = () => {
     if (!navigator.geolocation) {
@@ -104,11 +119,12 @@ export const OnboardingPage: React.FC<Props> = ({
 
   return (
     <div className="container-narrow stack" style={{ paddingTop: 28 }}>
-      <div>
-        <h1 style={{ color: "var(--brand)", fontSize: 30 }}>Finish your setup</h1>
-        <p className="text-sm text-muted">
-          One quick step so real donors, patients, and hospitals can coordinate safely.
-        </p>
+      <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
+        <div>
+          <h1 style={{ color: "var(--brand)", fontSize: 30 }}>{t("onboardingTitle")}</h1>
+          <p className="text-sm text-muted">{t("onboardingSub")}</p>
+        </div>
+        <LanguageSwitcher compact />
       </div>
 
       <div className="field">
@@ -116,20 +132,20 @@ export const OnboardingPage: React.FC<Props> = ({
         <div className={allowHospitalRegistration ? "pill-grid-3" : "pill-grid-2"}>
           <button
             className={`pill ${role === "DONOR" ? "selected-safe" : ""}`}
-            onClick={() => setRole("DONOR")}
+            onClick={() => switchRole("DONOR")}
           >
             Donate
           </button>
           <button
             className={`pill ${role === "PATIENT" ? "selected-action" : ""}`}
-            onClick={() => setRole("PATIENT")}
+            onClick={() => switchRole("PATIENT")}
           >
             Need Blood
           </button>
           {allowHospitalRegistration && (
             <button
               className={`pill ${role === "HOSPITAL" ? "selected" : ""}`}
-              onClick={() => setRole("HOSPITAL")}
+              onClick={() => switchRole("HOSPITAL")}
             >
               Hospital
             </button>
@@ -139,7 +155,12 @@ export const OnboardingPage: React.FC<Props> = ({
 
       <label className="field">
         <span className="field-label">{isHospital ? "Hospital / Blood Bank name *" : "Full name *"}</span>
-        <input className="input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+        <input
+          className="input"
+          placeholder={isHospital ? "e.g., Sector 9 Hospital / City Blood Bank" : "Your full name"}
+          value={displayName}
+          onChange={(e) => setDisplayName(e.target.value)}
+        />
       </label>
 
       <label className="field">
@@ -152,7 +173,11 @@ export const OnboardingPage: React.FC<Props> = ({
           value={phone}
           onChange={(e) => setPhone(e.target.value)}
         />
-        <span className="field-hint">Only shared after you accept or create a request.</span>
+        <span className="field-hint">
+          {phoneLooksFake
+            ? "Please enter a valid real phone number."
+            : "Only shared after you accept or create a request."}
+        </span>
       </label>
 
       <div className="field">
@@ -275,7 +300,7 @@ export const OnboardingPage: React.FC<Props> = ({
       )}
 
       <button className="btn btn-brand btn-lg btn-full" disabled={!canSubmit} onClick={handleSave}>
-        <Droplet size={18} /> {busy ? "Saving..." : "Save & continue"}
+        <Droplet size={18} /> {busy ? "Saving..." : t("onboardingSave")}
       </button>
 
       {showCity && (

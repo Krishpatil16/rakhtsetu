@@ -23,6 +23,8 @@ debug.keystore
 # Web & Release Artifacts (upload APK via GitHub Releases / Google Drive, not git history)
 web/node_modules/
 web/dist/
+web/.test-bundle.mjs
+web/tsconfig.tsbuildinfo
 functions/node_modules/
 *.apk
 *.zip

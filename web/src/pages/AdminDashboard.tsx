@@ -43,10 +43,10 @@ import {
   componentShort,
   EmergencyPriority,
   FraudReport,
-  getHospitalAccessStatus,
   HospitalInventoryItem,
   HospitalVerificationStatus,
   IntegrationSettings,
+  isPendingHospitalVerification,
   PRIORITY_OPTIONS,
   priorityInfo,
   RequestStatus,
@@ -78,6 +78,8 @@ interface UserFormData {
   longitude: number;
   available: boolean;
   verified: boolean;
+  hospitalAddress?: string;
+  hospitalLicense?: string;
 }
 
 interface Props {
@@ -87,6 +89,7 @@ interface Props {
   soundEnabled: boolean;
   onToggleSound: () => void;
   onTestSound: () => void;
+  onEnablePushPermission?: () => void;
   siteConfig: AppSiteConfig;
   integrations: IntegrationSettings;
   allUsers: UserProfile[];
@@ -181,9 +184,9 @@ export const AdminDashboard: React.FC<Props> = (props) => {
 
   const openReports = props.allReports.filter((r) => r.status === "OPEN").length;
   const activeReqs = props.allRequests.filter((r) => r.status === "ACTIVE").length;
-  const pendingHospitals = props.allUsers.filter(
-    (u) => u.role === "HOSPITAL" && getHospitalAccessStatus(u) === "PENDING"
-  ).length;
+  const pendingHospitals = props.allUsers.filter(isPendingHospitalVerification).length;
+  const showDesktopNotifPrompt =
+    typeof Notification !== "undefined" && Notification.permission === "default" && Boolean(props.onEnablePushPermission);
 
   const nav: { id: AdminTab; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: "analytics", label: "Live Analytics", icon: <BarChart3 size={17} /> },
@@ -272,6 +275,34 @@ export const AdminDashboard: React.FC<Props> = (props) => {
 
       {/* Main Content */}
       <main className="admin-main">
+        {showDesktopNotifPrompt && (
+          <div className="banner banner-safe row-between" style={{ marginBottom: 14 }}>
+            <div className="row text-xs" style={{ gap: 8 }}>
+              <Bell size={16} style={{ color: "var(--safe)", flexShrink: 0 }} />
+              <span>
+                <strong>Admin Alerts ON karein:</strong> Naye hospital verification, blood request aur fraud report par instant desktop notification + chime milega.
+              </span>
+            </div>
+            <button className="btn btn-safe btn-sm" onClick={props.onEnablePushPermission}>
+              Enable Alerts
+            </button>
+          </div>
+        )}
+
+        {pendingHospitals > 0 && tab !== "security" && (
+          <div className="banner banner-urgent row-between" style={{ marginBottom: 14 }}>
+            <div className="row text-xs" style={{ gap: 8 }}>
+              <BadgeCheck size={16} style={{ color: "var(--urgent)", flexShrink: 0 }} />
+              <span>
+                <strong>{pendingHospitals} hospital verification</strong> request pending approval!
+              </span>
+            </div>
+            <button className="btn btn-brand btn-sm" onClick={() => setTab("security")}>
+              Review Now
+            </button>
+          </div>
+        )}
+
         <AnimatePresence mode="wait">
           <PageTransition routeKey={tab}>
             {tab === "analytics" && <AnalyticsTab {...props} />}
@@ -485,7 +516,7 @@ const SecurityUsersTab: React.FC<Props> = ({
   const [hospitalNotes, setHospitalNotes] = useState<Record<string, string>>({});
 
   const pendingHospitals = useMemo(
-    () => allUsers.filter((u) => u.role === "HOSPITAL" && getHospitalAccessStatus(u) === "PENDING"),
+    () => allUsers.filter(isPendingHospitalVerification),
     [allUsers]
   );
 
@@ -493,7 +524,7 @@ const SecurityUsersTab: React.FC<Props> = ({
     const q = search.trim().toLowerCase();
     return allUsers.filter((u) => {
       if (roleFilter === "PENDING_HOSPITALS") {
-        if (u.role !== "HOSPITAL" || getHospitalAccessStatus(u) !== "PENDING") return false;
+        if (!isPendingHospitalVerification(u)) return false;
       } else if (roleFilter !== "ALL" && u.role !== roleFilter) return false;
       if (!q) return true;
       return [u.displayName, u.email, u.phone, u.bloodGroup, u.city, u.role].some((v) =>
@@ -1802,6 +1833,8 @@ const UserFormModal: React.FC<{
   const [lon, setLon] = useState(initial?.longitude || 0);
   const [available, setAvailable] = useState(initial ? initial.available : true);
   const [verified, setVerified] = useState(initial ? initial.verified : true);
+  const [hospitalAddress, setHospitalAddress] = useState(initial?.hospitalAddress || "");
+  const [hospitalLicense, setHospitalLicense] = useState(initial?.hospitalLicense || "");
   const [busy, setBusy] = useState(false);
   const [showCity, setShowCity] = useState(false);
 
@@ -1831,7 +1864,22 @@ const UserFormModal: React.FC<{
         <button className="btn btn-outline btn-full" onClick={() => setShowCity(true)}>
           <MapPin size={16} /> {city || "Choose city *"}
         </button>
-        {!isHospital && (
+        {isHospital ? (
+          <>
+            <input
+              className="input"
+              placeholder="Hospital full address / area"
+              value={hospitalAddress}
+              onChange={(e) => setHospitalAddress(e.target.value)}
+            />
+            <input
+              className="input"
+              placeholder="Blood bank / hospital license no. (e.g. CG/BB/2026/0001)"
+              value={hospitalLicense}
+              onChange={(e) => setHospitalLicense(e.target.value)}
+            />
+          </>
+        ) : (
           <>
             <div className="pill-grid-4">
               {BLOOD_GROUPS.map((bg) => (
@@ -1875,6 +1923,8 @@ const UserFormModal: React.FC<{
                   longitude: lon,
                   available: isHospital ? false : available,
                   verified,
+                  hospitalAddress: isHospital ? hospitalAddress.trim() : undefined,
+                  hospitalLicense: isHospital ? hospitalLicense.trim() : undefined,
                 });
               } finally {
                 setBusy(false);

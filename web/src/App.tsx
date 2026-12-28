@@ -4,6 +4,7 @@ import { getRedirectResult, onAuthStateChanged, signInWithPopup, signInWithRedir
 import { AlertTriangle, HelpCircle, Home, MapPin, Navigation, RefreshCw, User as UserIcon } from "lucide-react";
 import { auth, googleProvider, isAuthorizedAdmin } from "./lib/firebase";
 import { compatibleDonorGroups, haversineKm } from "./lib/bloodEngine";
+import { LanguageProvider } from "./lib/i18n";
 import {
   initAlertAudioUnlock,
   isSoundEnabled,
@@ -31,6 +32,7 @@ import {
   HospitalInventoryItem,
   HospitalPublicProfile,
   IntegrationSettings,
+  isPendingHospitalVerification,
   RequestAcceptance,
   SiteFaq,
   SiteMediaItem,
@@ -41,10 +43,8 @@ import {
 import { LandingPage } from "./pages/LandingPage";
 import { OnboardingPage } from "./pages/OnboardingPage";
 import { HomePage } from "./pages/HomePage";
-import { MapPage } from "./pages/MapPage";
 import { HelpPage } from "./pages/HelpPage";
 import { ProfilePage } from "./pages/ProfilePage";
-import { AdminDashboard } from "./pages/AdminDashboard";
 import { HospitalPendingPage } from "./pages/HospitalPendingPage";
 import { CreateRequestModal } from "./components/CreateRequestModal";
 import { DonateBloodModal } from "./components/DonateBloodModal";
@@ -53,13 +53,20 @@ import { ThemeMode, ThemeToggle } from "./components/ThemeToggle";
 import { FullPageSkeleton, ModalShell, PageTransition, toastVariants } from "./components/Motion";
 import { BeforeInstallPromptEvent, InstallAppModal } from "./components/InstallAppModal";
 
+// Code-split heavy Admin Console and Leaflet Map chunks for faster initial mobile load
+const AdminDashboard = React.lazy(() => import("./pages/AdminDashboard").then((m) => ({ default: m.AdminDashboard })));
+const MapPage = React.lazy(() => import("./pages/MapPage").then((m) => ({ default: m.MapPage })));
+
 type Tab = "home" | "map" | "help" | "profile";
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [entryMode, setEntryMode] = useState<"PATIENT_DONOR" | "HOSPITAL">("PATIENT_DONOR");
+  const [entryMode, setEntryMode] = useState<"PATIENT_DONOR" | "HOSPITAL">(() => {
+    const saved = window.sessionStorage.getItem("rakhtsetu-entry-mode");
+    return saved === "HOSPITAL" ? "HOSPITAL" : "PATIENT_DONOR";
+  });
   const [isAdminRoute, setIsAdminRoute] = useState(() => window.location.pathname === "/admin");
   const [theme, setTheme] = useState<ThemeMode>(() => {
     const saved = window.localStorage.getItem("rakhtsetu-theme");
@@ -131,17 +138,31 @@ export function App() {
 
   // Admin-only data
   const [adminUsers, setAdminUsers] = useState<UserProfile[]>([]);
+  const [adminUsersLoaded, setAdminUsersLoaded] = useState(false);
   const [adminUsersLimit, setAdminUsersLimit] = useState(200);
   const [adminAllRequests, setAdminAllRequests] = useState<BloodRequest[]>([]);
+  const [adminReqsLoaded, setAdminReqsLoaded] = useState(false);
   const [adminRequestsLimit, setAdminRequestsLimit] = useState(200);
   const [adminReports, setAdminReports] = useState<FraudReport[]>([]);
+  const [adminReportsLoaded, setAdminReportsLoaded] = useState(false);
   const [adminLogs, setAdminLogs] = useState<AuditLog[]>([]);
   const [integrations, setIntegrations] = useState<IntegrationSettings>(DEFAULT_INTEGRATIONS);
-  const adminSeenCountsRef = useRef<{ init: boolean; reqs: number; pendingHosp: number; openRep: number }>({
-    init: false,
-    reqs: 0,
-    pendingHosp: 0,
-    openRep: 0,
+  const adminAlertRef = useRef<{
+    initUsers: boolean;
+    initReqs: boolean;
+    initReports: boolean;
+    pendingHospUids: Set<string>;
+    hospStatuses: Map<string, string>;
+    reqIds: Set<string>;
+    openReportIds: Set<string>;
+  }>({
+    initUsers: false,
+    initReqs: false,
+    initReports: false,
+    pendingHospUids: new Set(),
+    hospStatuses: new Map(),
+    reqIds: new Set(),
+    openReportIds: new Set(),
   });
 
   const [donorsModalReqId, setDonorsModalReqId] = useState<string | null>(null);
@@ -261,14 +282,26 @@ export function App() {
         setProfileLoaded(false);
         setLoadError(null);
         setAdminUsers([]);
+        setAdminUsersLoaded(false);
         setAdminAllRequests([]);
+        setAdminReqsLoaded(false);
         setAdminReports([]);
+        setAdminReportsLoaded(false);
         setAdminLogs([]);
         setRoleView("PATIENT");
         initialReqsLoadedRef.current = false;
         seenRequestIdsRef.current = new Set();
         initialNotifsLoadedRef.current = false;
         seenNotifIdsRef.current = new Set();
+        adminAlertRef.current = {
+          initUsers: false,
+          initReqs: false,
+          initReports: false,
+          pendingHospUids: new Set(),
+          hospStatuses: new Map(),
+          reqIds: new Set(),
+          openReportIds: new Set(),
+        };
         if (window.location.pathname === "/admin") navigate("/");
       }
     });
@@ -289,11 +322,7 @@ export function App() {
     };
 
     repo
-      .ensureUserProfile(
-        user.displayName || "Rakhtsetu Member",
-        user.email || "",
-        entryMode === "HOSPITAL" ? "HOSPITAL" : "PATIENT"
-      )
+      .ensureUserProfile(user.displayName || "Rakhtsetu Member", user.email || "")
       .catch((e: unknown) => {
         setLoadError(e instanceof Error ? e.message : "Could not initialize profile.");
       });
@@ -336,9 +365,35 @@ export function App() {
     ];
 
     if (isAdminAuthorized) {
-      unsubs.push(repo.observeAllUsersForAdmin(setAdminUsers, onListenerErr, adminUsersLimit));
-      unsubs.push(repo.observeAllRequestsForAdmin(setAdminAllRequests, onListenerErr, adminRequestsLimit));
-      unsubs.push(repo.observeAllReportsForAdmin(setAdminReports, onListenerErr));
+      unsubs.push(
+        repo.observeAllUsersForAdmin(
+          (list) => {
+            setAdminUsers(list);
+            setAdminUsersLoaded(true);
+          },
+          onListenerErr,
+          adminUsersLimit
+        )
+      );
+      unsubs.push(
+        repo.observeAllRequestsForAdmin(
+          (list) => {
+            setAdminAllRequests(list);
+            setAdminReqsLoaded(true);
+          },
+          onListenerErr,
+          adminRequestsLimit
+        )
+      );
+      unsubs.push(
+        repo.observeAllReportsForAdmin(
+          (list) => {
+            setAdminReports(list);
+            setAdminReportsLoaded(true);
+          },
+          onListenerErr
+        )
+      );
       unsubs.push(repo.observeAuditLogsForAdmin(uid, setAdminLogs, onListenerErr));
       unsubs.push(repo.observeIntegrations(setIntegrations, onListenerErr));
     }
@@ -346,33 +401,99 @@ export function App() {
     return () => unsubs.forEach((fn) => fn());
   }, [user?.uid, isAdminAuthorized, retryKey, adminUsersLimit, adminRequestsLimit]);
 
-  // Admin real-time alert chime when a new pending hospital, request, or fraud report arrives
+  // Admin real-time alert chime + toast + OS notification for:
+  // (1) Completed hospital verification submissions & resubmissions
+  // (2) Brand-new blood requests
+  // (3) Brand-new open fraud reports
+  // Uses per-listener initialization & ID Sets so listener arrival order never drops or duplicates alerts.
   useEffect(() => {
     if (!isAdminAuthorized || !profileLoaded) return;
-    const pendingHosp = adminUsers.filter(
-      (u) => u.role === "HOSPITAL" && getHospitalAccessStatus(u) === "PENDING"
-    ).length;
-    const openRep = adminReports.filter((r) => r.status === "OPEN").length;
-    const reqs = adminAllRequests.length;
-    const prev = adminSeenCountsRef.current;
-    if (!prev.init) {
-      if (reqs > 0 || adminUsers.length > 0) {
-        adminSeenCountsRef.current = { init: true, reqs, pendingHosp, openRep };
+    const state = adminAlertRef.current;
+
+    const notifyAdmin = (title: string, body: string) => {
+      playAlertSound("admin");
+      emitToast(`${title}: ${body}`);
+      if ("Notification" in window && Notification.permission === "granted") {
+        try {
+          new Notification(title, { body, icon: "/assets/logo.png" });
+        } catch {
+          // ignore desktop notification errors
+        }
       }
-      return;
+    };
+
+    // 1. Hospital verification submissions (ONLY after onboardingCompleted === true!)
+    if (!state.initUsers) {
+      if (adminUsersLoaded) {
+        adminUsers.forEach((u) => {
+          const uid = u.userId || u.id;
+          if (isPendingHospitalVerification(u)) state.pendingHospUids.add(uid);
+          if (u.role === "HOSPITAL") state.hospStatuses.set(uid, getHospitalAccessStatus(u));
+        });
+        state.initUsers = true;
+      }
+    } else if (adminUsersLoaded) {
+      let newPending: UserProfile | null = null;
+      adminUsers.forEach((u) => {
+        const uid = u.userId || u.id;
+        const isPending = isPendingHospitalVerification(u);
+        const prevStatus = state.hospStatuses.get(uid);
+        if (isPending && (!state.pendingHospUids.has(uid) || prevStatus === "REJECTED")) {
+          newPending = u;
+        }
+        if (isPending) state.pendingHospUids.add(uid);
+        else state.pendingHospUids.delete(uid);
+        if (u.role === "HOSPITAL") state.hospStatuses.set(uid, getHospitalAccessStatus(u));
+      });
+      if (newPending) {
+        const h = newPending as UserProfile;
+        notifyAdmin(
+          "New Hospital Verification Request",
+          `${h.displayName} (${h.city || "India"}) ne approval ke liye form submit kiya hai.`
+        );
+      }
     }
-    if (pendingHosp > prev.pendingHosp) {
-      playAlertSound("admin");
-      emitToast("Admin Alert: New hospital waiting for verification!");
-    } else if (openRep > prev.openRep) {
-      playAlertSound("admin");
-      emitToast("Admin Alert: New fraud report submitted!");
-    } else if (reqs > prev.reqs) {
-      playAlertSound("admin");
-      emitToast("Admin Alert: New blood request received!");
+
+    // 2. New blood requests
+    if (!state.initReqs) {
+      if (adminReqsLoaded) {
+        adminAllRequests.forEach((r) => state.reqIds.add(r.id));
+        state.initReqs = true;
+      }
+    } else if (adminReqsLoaded) {
+      const freshReq = adminAllRequests.find((r) => !state.reqIds.has(r.id));
+      adminAllRequests.forEach((r) => state.reqIds.add(r.id));
+      if (freshReq) {
+        notifyAdmin(
+          `New Blood Request: ${freshReq.bloodGroup}`,
+          `${freshReq.hospitalName} (${freshReq.city}) — ${freshReq.units}u`
+        );
+      }
     }
-    adminSeenCountsRef.current = { init: true, reqs, pendingHosp, openRep };
-  }, [isAdminAuthorized, profileLoaded, adminUsers, adminAllRequests, adminReports]);
+
+    // 3. New open fraud reports
+    if (!state.initReports) {
+      if (adminReportsLoaded) {
+        adminReports.filter((r) => r.status === "OPEN").forEach((r) => state.openReportIds.add(r.id));
+        state.initReports = true;
+      }
+    } else if (adminReportsLoaded) {
+      const freshReport = adminReports.find((r) => r.status === "OPEN" && !state.openReportIds.has(r.id));
+      adminReports.filter((r) => r.status === "OPEN").forEach((r) => state.openReportIds.add(r.id));
+      if (freshReport) {
+        notifyAdmin("New Fraud Report", freshReport.reason || "Review in Requests Workflow.");
+      }
+    }
+  }, [
+    isAdminAuthorized,
+    profileLoaded,
+    adminUsers,
+    adminUsersLoaded,
+    adminAllRequests,
+    adminReqsLoaded,
+    adminReports,
+    adminReportsLoaded,
+  ]);
 
   // Silently redirect unauthorized visitors away from /admin
   useEffect(() => {
@@ -389,6 +510,7 @@ export function App() {
       if (activeRequests.length > 0 || profileLoaded) initialReqsLoadedRef.current = true;
       return;
     }
+    if (profile.role === "HOSPITAL") return;
     const maxRadius = siteConfig.autoExpandRadius ? 75 : 50;
     const brandNew = activeRequests.find((req) => {
       if (seenRequestIdsRef.current.has(req.id)) return false;
@@ -494,6 +616,7 @@ export function App() {
   const handleGoogleSignIn = async (mode: "PATIENT_DONOR" | "HOSPITAL") => {
     setAuthError(null);
     setEntryMode(mode);
+    window.sessionStorage.setItem("rakhtsetu-entry-mode", mode);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (e: unknown) {
@@ -528,17 +651,19 @@ export function App() {
 
   if (!user) {
     return (
-      <MotionConfig reducedMotion="user">
-        <LandingPage
-          siteConfig={siteConfig}
-          reviews={reviews}
-          media={media}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          onGoogleSignIn={handleGoogleSignIn}
-          authError={authError}
-        />
-      </MotionConfig>
+      <LanguageProvider>
+        <MotionConfig reducedMotion="user">
+          <LandingPage
+            siteConfig={siteConfig}
+            reviews={reviews}
+            media={media}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            onGoogleSignIn={handleGoogleSignIn}
+            authError={authError}
+          />
+        </MotionConfig>
+      </LanguageProvider>
     );
   }
 
@@ -571,7 +696,8 @@ export function App() {
   // ===== FULL-SCREEN /admin ENTERPRISE DASHBOARD (verified krishpatil1625@gmail.com ONLY) =====
   if (isAdminRoute && isAdminAuthorized) {
     return (
-      <>
+      <MotionConfig reducedMotion="user">
+        <React.Suspense fallback={<FullPageSkeleton />}>
         <AdminDashboard
           adminEmail={user.email || "krishpatil1625@gmail.com"}
           theme={theme}
@@ -582,6 +708,7 @@ export function App() {
             playAlertSound("admin", true);
             emitToast("Admin alert chime played!");
           }}
+          onEnablePushPermission={handleEnableBrowserAlerts}
           siteConfig={siteConfig}
           integrations={integrations}
           allUsers={adminUsers}
@@ -803,8 +930,9 @@ export function App() {
             }
           }}
         />
+        </React.Suspense>
         {toast && <div className="toast">{toast}</div>}
-      </>
+      </MotionConfig>
     );
   }
 
@@ -841,6 +969,7 @@ export function App() {
                 notifySms: false,
               });
               setRoleView(data.role);
+              window.sessionStorage.removeItem("rakhtsetu-entry-mode");
               emitToast(`Welcome to ${siteConfig.appTitle || "Rakhtsetu"}!`);
             } catch (e: unknown) {
               emitToast(e instanceof Error ? e.message : "Could not save profile.");
@@ -906,6 +1035,7 @@ export function App() {
   ];
 
   return (
+    <LanguageProvider>
     <MotionConfig reducedMotion="user">
     <div className="app-shell authed">
       <aside className="side-nav">
@@ -915,7 +1045,9 @@ export function App() {
             <div className="font-display fw-bold" style={{ color: "var(--brand)", fontSize: 18 }}>
               {siteConfig.appTitle || "Rakhtsetu"}
             </div>
-            <div className="text-xs text-muted">{profile.bloodGroup || "India"}</div>
+            <div className="text-xs text-muted">
+              {roleView === "HOSPITAL" ? "Verified Blood Bank" : profile.bloodGroup || "India"}
+            </div>
           </div>
         </div>
         {navItems.map((n) => (
@@ -956,6 +1088,7 @@ export function App() {
             onEnablePushPermission={handleEnableBrowserAlerts}
             activeRequests={activeRequests}
             myRequests={myRequests}
+            allInventory={allInventory}
             myInventory={myInventory}
             bloodCamps={bloodCamps}
             myDonationRequests={myDonationRequests}
@@ -968,8 +1101,18 @@ export function App() {
               setShowCreateReq(true);
             }}
             onOpenDonateBlood={() => {
+              if (roleView === "HOSPITAL") return;
               setPreselectedHospital(null);
               setShowDonateModal(true);
+            }}
+            onOpenMap={() => setTab("map")}
+            onDeleteCamp={async (campId) => {
+              try {
+                await repo.deleteBloodCamp(campId);
+                emitToast("Blood camp removed.");
+              } catch (e: unknown) {
+                emitToast(e instanceof Error ? e.message : "Could not remove camp.");
+              }
             }}
             onCreateCamp={async (data) => {
               try {
@@ -1005,10 +1148,12 @@ export function App() {
             }}
             onHospitalRespondRequest={async (req, response, note) => {
               try {
-                await repo.hospitalRespondToPatientRequest(req, profile, response, note);
+                const res = await repo.hospitalRespondToPatientRequest(req, profile, response, note, myInventory);
                 emitToast(
                   response === "ACCEPTED"
-                    ? "Patient notified: Blood confirmed at your hospital!"
+                    ? res.deductedUnits > 0
+                      ? `Confirmed! -${res.deductedUnits}u deducted from storage & patient notified with your phone.`
+                      : "Patient notified: Blood confirmed at your hospital!"
                     : "Marked out of stock & nearby donors alerted!"
                 );
               } catch (e: unknown) {
@@ -1071,6 +1216,7 @@ export function App() {
                 emitToast(e instanceof Error ? e.message : "Could not save stock.");
               }
             }}
+            onToast={emitToast}
             onAdjustInventory={async (id, cur, delta) => {
               try {
                 await repo.updateInventoryUnits(id, cur + delta);
@@ -1112,7 +1258,10 @@ export function App() {
 
         {tab === "map" && (
           <PageTransition routeKey="map">
+          <React.Suspense fallback={<FullPageSkeleton />}>
           <MapPage
+            role={roleView}
+            currentUid={user.uid}
             city={mapCity || profile.city}
             lat={mapLat || profile.latitude}
             lon={mapLon || profile.longitude}
@@ -1125,6 +1274,7 @@ export function App() {
               setShowCreateReq(true);
             }}
             onDonateToHospital={(h) => {
+              if (roleView === "HOSPITAL") return;
               setPreselectedHospital(h);
               setShowDonateModal(true);
             }}
@@ -1135,6 +1285,7 @@ export function App() {
             }}
             onToast={emitToast}
           />
+          </React.Suspense>
           </PageTransition>
         )}
 
@@ -1150,6 +1301,7 @@ export function App() {
             profile={profile}
             notifications={notifications}
             myRequests={myRequests}
+            myDonationRequests={myDonationRequests}
             donations={donations}
             busy={busy}
             onToast={emitToast}
@@ -1182,6 +1334,10 @@ export function App() {
             onSignOut={async () => {
               await signOut(auth);
             }}
+            onDeleteAccount={async () => {
+              await repo.deleteMyAccountData();
+              emitToast("Account and personal data permanently erased.");
+            }}
           />
           </PageTransition>
         )}
@@ -1208,6 +1364,7 @@ export function App() {
           defaultPhone={profile.phone}
           defaultHospitalName={roleView === "HOSPITAL" ? profile.displayName : ""}
           isHospitalRequester={roleView === "HOSPITAL"}
+          currentUid={user.uid}
           preselectedHospital={preselectedHospital}
           registeredHospitals={registeredHospitals}
           recentActiveByGroup={recentActiveByGroup}
@@ -1245,7 +1402,7 @@ export function App() {
         />
       )}
 
-      {showDonateModal && (
+      {showDonateModal && roleView !== "HOSPITAL" && (
         <DonateBloodModal
           key="donate-modal"
           profile={profile}
@@ -1352,6 +1509,7 @@ export function App() {
       </AnimatePresence>
     </div>
     </MotionConfig>
+    </LanguageProvider>
   );
 }
 export default App;

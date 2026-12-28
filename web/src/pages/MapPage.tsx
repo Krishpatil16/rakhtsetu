@@ -10,8 +10,10 @@ import {
   DonorPublicProfile,
   HospitalEntry,
   HospitalInventoryItem,
+  UserRole,
 } from "../lib/types";
-import { haversineKm } from "../lib/bloodEngine";
+import { formatShortDate, haversineKm } from "../lib/bloodEngine";
+import { useLang } from "../lib/i18n";
 import { nearestCity } from "../data/cities";
 import { fetchLiveOsmHospitals, getNearbyHospitals } from "../data/hospitals";
 import { BloodDrop } from "../components/BloodDrop";
@@ -19,6 +21,8 @@ import { CityPickerModal } from "../components/CityPickerModal";
 import { listContainerVariants, listItemVariants } from "../components/Motion";
 
 interface Props {
+  role: UserRole;
+  currentUid: string;
   city: string;
   lat: number;
   lon: number;
@@ -33,6 +37,8 @@ interface Props {
 }
 
 export const MapPage: React.FC<Props> = ({
+  role,
+  currentUid,
   city,
   lat,
   lon,
@@ -45,8 +51,11 @@ export const MapPage: React.FC<Props> = ({
   onCityChange,
   onToast,
 }) => {
+  const { t } = useLang();
+  const isHospital = role === "HOSPITAL";
   const [group, setGroup] = useState("");
   const [hospitalSearch, setHospitalSearch] = useState("");
+  const [showAllIndia, setShowAllIndia] = useState(false);
   const [osmHospitals, setOsmHospitals] = useState<HospitalEntry[]>([]);
   const [loadingOsm, setLoadingOsm] = useState(false);
   const [showCity, setShowCity] = useState(false);
@@ -59,7 +68,19 @@ export const MapPage: React.FC<Props> = ({
   const filteredDonors = donors.filter(
     (d) => (!group || d.bloodGroup === group) && d.available && d.eligibleNow && d.latitude && d.longitude
   );
-  const filteredInv = inventory.filter((i) => (!group || i.bloodGroup === group) && i.latitude && i.longitude);
+  // Hospitals see partner hospitals' blood bank stock first (excluding expired/empty clutter when relevant)
+  const filteredInv = inventory
+    .filter((i) => (!group || i.bloodGroup === group) && i.latitude && i.longitude)
+    .sort((a, b) => {
+      if (isHospital) {
+        const aSelf = a.userId === currentUid ? 1 : 0;
+        const bSelf = b.userId === currentUid ? 1 : 0;
+        if (aSelf !== bSelf) return aSelf - bSelf;
+      }
+      const da = haversineKm(lat, lon, a.latitude, a.longitude);
+      const db = haversineKm(lat, lon, b.latitude, b.longitude);
+      return (Number.isFinite(da) ? da : Infinity) - (Number.isFinite(db) ? db : Infinity);
+    });
 
   const nearbyHospitals = useMemo(
     () =>
@@ -70,8 +91,9 @@ export const MapPage: React.FC<Props> = ({
         registered: registeredHospitals,
         liveOsm: osmHospitals,
         search: hospitalSearch,
+        includeAllIndia: showAllIndia,
       }),
-    [city, lat, lon, registeredHospitals, osmHospitals, hospitalSearch]
+    [city, lat, lon, registeredHospitals, osmHospitals, hospitalSearch, showAllIndia]
   );
 
   const centerLat = lat || 20.5937;
@@ -213,9 +235,11 @@ export const MapPage: React.FC<Props> = ({
     <div className="container stack">
       <div className="row-between">
         <div>
-          <h1 style={{ color: "var(--brand)", fontSize: 28 }}>Map & Hospitals</h1>
+          <h1 style={{ color: "var(--brand)", fontSize: 28 }}>
+            {isHospital ? t("mapHospitalTitle") : t("mapTitle")}
+          </h1>
           <p className="text-xs text-muted">
-            {filteredReqs.length} requests · {filteredDonors.length} donor zones · {nearbyHospitals.length} hospitals
+            {filteredReqs.length} requests · {filteredDonors.length} donor zones · {nearbyHospitals.length} {isHospital ? "partner banks" : "hospitals"}
           </p>
         </div>
         <div className="row">
@@ -270,11 +294,21 @@ export const MapPage: React.FC<Props> = ({
       />
 
       {/* Nearby Hospitals Directory */}
-      <div className="row-between">
-        <h3>Nearby Hospitals & Blood Banks ({nearbyHospitals.length})</h3>
-        <button className="btn btn-outline btn-sm" disabled={loadingOsm} onClick={searchLiveOsm}>
-          <Globe size={14} /> {loadingOsm ? "Loading..." : "Find live nearby"}
-        </button>
+      <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
+        <h3>
+          {isHospital ? "Partner Hospitals & Blood Banks" : "Nearby Hospitals & Blood Banks"} ({nearbyHospitals.length})
+        </h3>
+        <div className="row" style={{ gap: 6 }}>
+          <button
+            className={`btn btn-sm ${showAllIndia ? "btn-brand" : "btn-outline"}`}
+            onClick={() => setShowAllIndia((v) => !v)}
+          >
+            {showAllIndia ? t("allIndia") : `${t("nearbyFilter")} (<80 km)`}
+          </button>
+          <button className="btn btn-outline btn-sm" disabled={loadingOsm} onClick={searchLiveOsm}>
+            <Globe size={14} /> {loadingOsm ? "Loading..." : t("findLiveNearby")}
+          </button>
+        </div>
       </div>
       <div style={{ position: "relative" }}>
         <Search size={15} style={{ position: "absolute", left: 12, top: 14, color: "var(--muted)" }} />
@@ -295,21 +329,30 @@ export const MapPage: React.FC<Props> = ({
       >
         {nearbyHospitals.slice(0, 20).map((h) => {
           const url = `https://www.google.com/maps/search/?api=1&query=${h.latitude},${h.longitude}`;
+          const isSelfHospital = isHospital && h.source === "REGISTERED" && h.hospitalUid === currentUid;
           return (
-            <motion.div key={h.id} variants={listItemVariants} className="card stack-sm">
+            <motion.div
+              key={h.id}
+              variants={listItemVariants}
+              className="card stack-sm"
+              style={isSelfHospital ? { borderColor: "var(--safe)", background: "var(--safe-soft)" } : undefined}
+            >
               <div className="row-between" style={{ alignItems: "flex-start" }}>
                 <div>
                   <div className="row-wrap" style={{ gap: 6 }}>
                     <span className="fw-bold text-sm">{h.name}</span>
-                    {h.source === "REGISTERED" && h.verified ? (
+                    {isSelfHospital && (
+                      <span className="badge badge-safe">{t("yourHospital")}</span>
+                    )}
+                    {!isSelfHospital && h.source === "REGISTERED" && h.verified ? (
                       <span className="badge badge-safe">
                         <BadgeCheck size={11} /> Live Verified
                       </span>
-                    ) : (
+                    ) : !isSelfHospital ? (
                       <span className="badge badge-brand" style={{ fontSize: 10 }}>
                         {h.type === "BLOOD_BANK" ? "Blood Bank" : h.type === "GOVERNMENT" ? "Govt" : h.source === "OSM" ? "OSM Live" : "Directory"}
                       </span>
-                    )}
+                    ) : null}
                   </div>
                   <div className="text-xs text-muted">
                     {h.address || h.city} · {h.city}
@@ -320,14 +363,29 @@ export const MapPage: React.FC<Props> = ({
                   <Navigation size={14} />
                 </a>
               </div>
-              <div className="row">
-                <motion.button whileTap={{ scale: 0.97 }} className="btn btn-action btn-sm flex-1" onClick={() => onRequestFromHospital(h)}>
-                  <Droplet size={14} /> Request Blood
-                </motion.button>
-                <motion.button whileTap={{ scale: 0.97 }} className="btn btn-safe btn-sm flex-1" onClick={() => onDonateToHospital(h)}>
-                  <HeartHandshake size={14} /> Donate Here
-                </motion.button>
-              </div>
+              {isSelfHospital ? (
+                <div className="text-xs text-safe fw-bold">
+                  Yeh aapka registered blood bank hai. Patients & donors yahan se aapko direct request bhej sakte hain.
+                </div>
+              ) : isHospital ? (
+                <div className="row">
+                  <motion.button whileTap={{ scale: 0.97 }} className="btn btn-brand btn-sm flex-1" onClick={() => onRequestFromHospital(h)}>
+                    <Droplet size={14} /> {t("requestTransfer")}
+                  </motion.button>
+                  <a className="btn btn-outline btn-sm" href={url} target="_blank" rel="noreferrer">
+                    <Navigation size={14} /> Directions
+                  </a>
+                </div>
+              ) : (
+                <div className="row">
+                  <motion.button whileTap={{ scale: 0.97 }} className="btn btn-action btn-sm flex-1" onClick={() => onRequestFromHospital(h)}>
+                    <Droplet size={14} /> {t("requestBlood")}
+                  </motion.button>
+                  <motion.button whileTap={{ scale: 0.97 }} className="btn btn-safe btn-sm flex-1" onClick={() => onDonateToHospital(h)}>
+                    <HeartHandshake size={14} /> {t("donateHere")}
+                  </motion.button>
+                </div>
+              )}
             </motion.div>
           );
         })}
@@ -380,21 +438,32 @@ export const MapPage: React.FC<Props> = ({
           {filteredInv.map((inv) => {
             const km = haversineKm(lat, lon, inv.latitude, inv.longitude);
             const url = `https://www.google.com/maps/search/?api=1&query=${inv.latitude},${inv.longitude}`;
+            const expMs = typeof inv.expiryDateMillis === "number" && inv.expiryDateMillis > 0 ? inv.expiryDateMillis : 0;
+            const daysExp = expMs ? Math.ceil((expMs - Date.now()) / 86400000) : null;
+            const isSelf = isHospital && inv.userId === currentUid;
             return (
               <div key={inv.id} className="card row">
-                <BloodDrop group={inv.bloodGroup} size={42} highlight={false} />
+                <BloodDrop group={inv.bloodGroup} size={42} highlight={daysExp === null || daysExp >= 0} />
                 <div className="flex-1">
-                  <div className="row-wrap">
+                  <div className="row-wrap" style={{ gap: 6 }}>
                     <span className="fw-bold text-sm">{inv.hospitalName}</span>
+                    {isSelf && <span className="badge badge-brand">Your Stock</span>}
                     {inv.verified && (
                       <span className="badge badge-safe">
                         <BadgeCheck size={12} /> Verified
+                      </span>
+                    )}
+                    {daysExp !== null && daysExp < 0 && <span className="badge badge-critical">Expired</span>}
+                    {daysExp !== null && daysExp >= 0 && daysExp <= 7 && (
+                      <span className={`badge ${daysExp <= 3 ? "badge-critical" : "badge-urgent"}`}>
+                        Exp {daysExp}d
                       </span>
                     )}
                   </div>
                   <div className="text-xs text-muted">
                     {inv.unitsAvailable}u {componentShort(inv.component)} · {inv.city}
                     {Number.isFinite(km) ? ` · ${km} km` : ""}
+                    {expMs ? ` · Exp ${formatShortDate(expMs)}` : ""}
                   </div>
                 </div>
                 <a className="btn btn-outline btn-sm" href={url} target="_blank" rel="noreferrer">

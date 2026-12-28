@@ -24,6 +24,7 @@ interface Props {
   defaultBloodGroup?: string;
   defaultComponent?: BloodComponent | "";
   isHospitalRequester?: boolean;
+  currentUid?: string;
   preselectedHospital?: HospitalEntry | null;
   registeredHospitals: HospitalEntry[];
   recentActiveByGroup: Record<string, number>;
@@ -57,6 +58,7 @@ export const CreateRequestModal: React.FC<Props> = ({
   defaultBloodGroup = "",
   defaultComponent = "",
   isHospitalRequester = false,
+  currentUid = "",
   preselectedHospital = null,
   registeredHospitals,
   recentActiveByGroup,
@@ -65,6 +67,7 @@ export const CreateRequestModal: React.FC<Props> = ({
   onSubmit,
   onToast,
 }) => {
+  const isPartnerTransfer = Boolean(isHospitalRequester && preselectedHospital);
   const [step, setStep] = useState(1);
   const [bloodGroup, setBloodGroup] = useState(defaultBloodGroup);
   const [component, setComponent] = useState<BloodComponent | "">(defaultComponent);
@@ -72,14 +75,18 @@ export const CreateRequestModal: React.FC<Props> = ({
   const [hospitalName, setHospitalName] = useState(preselectedHospital?.name || defaultHospitalName);
   const [targetHospitalUid, setTargetHospitalUid] = useState(preselectedHospital?.hospitalUid || "");
   const [targetScope, setTargetScope] = useState<RequestTargetScope>(
-    isHospitalRequester ? "DONORS_ONLY" : "BOTH"
+    isPartnerTransfer ? "HOSPITAL_ONLY" : isHospitalRequester ? "DONORS_ONLY" : "BOTH"
   );
   const [city, setCity] = useState(preselectedHospital?.city || defaultCity);
   const [lat, setLat] = useState(preselectedHospital?.latitude || defaultLat);
   const [lon, setLon] = useState(preselectedHospital?.longitude || defaultLon);
   const [phone, setPhone] = useState(defaultPhone || "");
   const [priority, setPriority] = useState<EmergencyPriority | "">(isHospitalRequester ? "RED_CRITICAL" : "");
-  const [notes, setNotes] = useState("");
+  const [notes, setNotes] = useState(
+    isPartnerTransfer && defaultHospitalName
+      ? `Inter-hospital stock transfer request from ${defaultHospitalName}.`
+      : ""
+  );
   const [showCity, setShowCity] = useState(false);
 
   const [hospitalSearch, setHospitalSearch] = useState("");
@@ -96,17 +103,14 @@ export const CreateRequestModal: React.FC<Props> = ({
         registered: registeredHospitals,
         liveOsm: osmHospitals,
         search: hospitalSearch,
+        excludeHospitalUid: isHospitalRequester ? currentUid : "",
       }),
-    [city, lat, lon, registeredHospitals, osmHospitals, hospitalSearch]
+    [city, lat, lon, registeredHospitals, osmHospitals, hospitalSearch, isHospitalRequester, currentUid]
   );
 
   const phoneDigits = (phone || "").replace(/\D/g, "");
   const valid1 = Boolean(bloodGroup && component && units >= 1 && units <= 20);
-  const valid2 =
-    (targetScope === "DONORS_ONLY" ? hospitalName.trim().length >= 2 : hospitalName.trim().length >= 2) &&
-    Boolean(city) &&
-    lat !== 0 &&
-    phoneDigits.length >= 10;
+  const valid2 = hospitalName.trim().length >= 2 && Boolean(city) && lat !== 0 && phoneDigits.length >= 10;
   const valid3 = Boolean(priority);
 
   const useGps = () => {
@@ -185,7 +189,13 @@ export const CreateRequestModal: React.FC<Props> = ({
     <ModalShell onClose={onClose} maxWidth={560}>
         <div className="row-between">
           <div>
-            <h2>{isHospitalRequester ? "Alert Nearby Donors" : "Blood chahiye"}</h2>
+            <h2>
+              {isPartnerTransfer
+                ? "Inter-Hospital Stock Transfer"
+                : isHospitalRequester
+                ? "Alert Nearby Donors"
+                : "Blood chahiye"}
+            </h2>
             <p className="text-xs text-muted">
               Step {step} of 3 · {step === 1 ? "Blood details" : step === 2 ? "Location, hospital & target" : "Urgency & confirm"}
             </p>
@@ -265,7 +275,27 @@ export const CreateRequestModal: React.FC<Props> = ({
             </div>
 
             {/* Who should receive this request? */}
-            {!isHospitalRequester && (
+            {isPartnerTransfer ? (
+              <div className="field">
+                <span className="field-label">Transfer request target *</span>
+                <div className="pill-grid-2">
+                  <button
+                    className={`pill ${targetScope === "HOSPITAL_ONLY" ? "selected" : ""}`}
+                    onClick={() => setTargetScope("HOSPITAL_ONLY")}
+                    style={{ fontSize: 12 }}
+                  >
+                    Partner Hospital Only
+                  </button>
+                  <button
+                    className={`pill ${targetScope === "BOTH" ? "selected-safe" : ""}`}
+                    onClick={() => setTargetScope("BOTH")}
+                    style={{ fontSize: 12 }}
+                  >
+                    Hospital + Donors
+                  </button>
+                </div>
+              </div>
+            ) : !isHospitalRequester ? (
               <div className="field">
                 <span className="field-label">Kisko request bhejni hai? *</span>
                 <div className="pill-grid-3">
@@ -292,7 +322,7 @@ export const CreateRequestModal: React.FC<Props> = ({
                   </button>
                 </div>
               </div>
-            )}
+            ) : null}
 
             {/* Nearby Hospitals List */}
             {!isHospitalRequester && (

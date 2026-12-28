@@ -1,6 +1,7 @@
 import React, { useState } from "react";
-import { CalendarClock, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CalendarClock, Phone, ShieldCheck } from "lucide-react";
 import { BiologicalSex, BLOOD_GROUPS, BloodComponent, BloodGroup, COMPONENT_OPTIONS, SiteFaq } from "../lib/types";
+import { useLang } from "../lib/i18n";
 import {
   compatibleDonorGroups,
   daysRemainingToDonate,
@@ -11,6 +12,7 @@ import {
 import { SAFETY_TIPS } from "../data/education";
 
 export const HelpPage: React.FC<{ faqs?: SiteFaq[] }> = ({ faqs = [] }) => {
+  const { t } = useLang();
   const publishedFaqs = faqs.filter((f) => f.published);
   const [recipient, setRecipient] = useState<BloodGroup>("B+");
   const [component, setComponent] = useState<BloodComponent>("WHOLE_BLOOD");
@@ -30,8 +32,53 @@ export const HelpPage: React.FC<{ faqs?: SiteFaq[] }> = ({ faqs = [] }) => {
   return (
     <div className="container stack">
       <div>
-        <h1 style={{ color: "var(--brand)", fontSize: 28 }}>Help</h1>
-        <p className="text-xs text-muted">Blood compatibility, NBTC rules, and donation safety</p>
+        <h1 style={{ color: "var(--brand)", fontSize: 28 }}>{t("helpTitle")}</h1>
+        <p className="text-xs text-muted">Blood compatibility, NBTC rules, rare blood groups, and emergency helplines</p>
+      </div>
+
+      {/* Emergency Helplines (India) */}
+      <div className="card stack-sm" style={{ borderColor: "var(--action)" }}>
+        <div className="row" style={{ gap: 8 }}>
+          <Phone size={18} style={{ color: "var(--action)" }} />
+          <h3>{t("helplinesTitle")}</h3>
+        </div>
+        <div className="pill-grid-2">
+          <a className="btn btn-action btn-sm" href="tel:112">
+            <Phone size={14} /> Call 112 (Emergency)
+          </a>
+          <a className="btn btn-outline btn-sm" href="tel:108">
+            <Phone size={14} /> Call 108 (Ambulance)
+          </a>
+        </div>
+      </div>
+
+      {/* Rare Blood Group Registry Info */}
+      <div className="card stack-sm" style={{ borderColor: "var(--urgent)" }}>
+        <div className="row" style={{ gap: 8 }}>
+          <AlertTriangle size={18} style={{ color: "var(--urgent)" }} />
+          <h3>{t("rareBloodTitle")}</h3>
+        </div>
+        <p className="text-xs text-muted" style={{ lineHeight: 1.55 }}>
+          <strong>Bombay Blood Group (hh phenotype)</strong> O-negative se bhi match nahi karta — isko sirf dusre Bombay blood group donor se blood lagta hai. Pehle hospital blood bank se re-confirm karein aur immediate family members ko test karwayein.
+        </p>
+        <div className="row-wrap" style={{ gap: 8 }}>
+          <a
+            className="btn btn-outline btn-sm"
+            href="https://www.bombaybloodgroup.org"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Sankalp Rare Registry ↗
+          </a>
+          <a
+            className="btn btn-outline btn-sm"
+            href="https://eraktkosh.mohfw.gov.in"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            eRaktKosh Govt Portal ↗
+          </a>
+        </div>
       </div>
 
       <div className="banner banner-brand">

@@ -260,3 +260,149 @@ test("Blood requests create, mutual acceptance batch increment, and admin modera
     })
   );
 });
+
+test("Private contact/details only readable by actively ACCEPTED donor (not WITHDRAWN)", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 1500);
+
+  await assertSucceeds(
+    aliceDb.collection("blood_requests").doc("req_priv").set(validBloodRequest(ALICE_UID, { requesterPhone: "" }))
+  );
+  await assertSucceeds(
+    aliceDb.collection("blood_requests").doc("req_priv").collection("contact").doc("details").set({
+      requesterPhone: "9876543210",
+      updatedAt: now,
+    })
+  );
+  // Before accepting -> denied
+  await assertFails(
+    bobDb.collection("blood_requests").doc("req_priv").collection("contact").doc("details").get()
+  );
+  // Accept -> allowed
+  await assertSucceeds(
+    bobDb.collection("blood_requests").doc("req_priv").collection("acceptances").doc(BOB_UID).set({
+      donorUid: BOB_UID,
+      donorName: "Bob",
+      donorPhone: "9876500000",
+      bloodGroup: "O-",
+      city: "Mumbai",
+      status: "ACCEPTED",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("blood_requests").doc("req_priv").collection("contact").doc("details").get()
+  );
+  // Withdraw -> denied
+  await assertSucceeds(
+    bobDb.collection("blood_requests").doc("req_priv").collection("acceptances").doc(BOB_UID).update({
+      status: "WITHDRAWN",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("blood_requests").doc("req_priv").collection("contact").doc("details").get()
+  );
+});
+
+test("Hospital inventory supports optional expiryDateMillis/batchCode and safe decrement to 0", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const now = new Date(Date.now() - 1500);
+  const exp = Date.now() + 5 * 24 * 60 * 60 * 1000;
+
+  await assertSucceeds(
+    aliceDb.collection("hospital_inventory").doc("inv_1").set({
+      userId: ALICE_UID,
+      hospitalName: "Test Blood Bank",
+      city: "Bhilai",
+      latitude: 21.2,
+      longitude: 81.35,
+      bloodGroup: "O+",
+      component: "PLATELETS",
+      unitsAvailable: 3,
+      verified: false,
+      expiryDateMillis: exp,
+      batchCode: "PLT-2026-01",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("hospital_inventory").doc("inv_1").update({
+      unitsAvailable: 0,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("hospital_inventory").doc("inv_1").update({
+      unitsAvailable: -1,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("DPDP self-delete on donation_requests allowed for PENDING, denied for COMPLETED", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const now = new Date(Date.now() - 1500);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("donation_requests").doc("don_pending").set({
+      donorUid: ALICE_UID,
+      donorName: "Alice",
+      donorPhone: "9876543210",
+      bloodGroup: "O+",
+      component: "WHOLE_BLOOD",
+      units: 1,
+      preferredDate: "2026-12-30",
+      preferredSlot: "Morning",
+      age: 24,
+      weightKg: 60,
+      healthConfirmed: true,
+      notes: "",
+      targetHospitalUid: "",
+      hospitalName: "Mittal Hospital",
+      hospitalCity: "Bhilai",
+      latitude: 21.22,
+      longitude: 81.35,
+      status: "PENDING",
+      hospitalNote: "",
+      storageUpdated: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("donation_requests").doc("don_done").set({
+      donorUid: ALICE_UID,
+      donorName: "Alice",
+      donorPhone: "9876543210",
+      bloodGroup: "O+",
+      component: "WHOLE_BLOOD",
+      units: 1,
+      preferredDate: "2026-12-20",
+      preferredSlot: "Morning",
+      age: 24,
+      weightKg: 60,
+      healthConfirmed: true,
+      notes: "",
+      targetHospitalUid: "",
+      hospitalName: "Mittal Hospital",
+      hospitalCity: "Bhilai",
+      latitude: 21.22,
+      longitude: 81.35,
+      status: "COMPLETED",
+      hospitalNote: "",
+      storageUpdated: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  await assertSucceeds(aliceDb.collection("donation_requests").doc("don_pending").delete());
+  await assertFails(aliceDb.collection("donation_requests").doc("don_done").delete());
+  await assertSucceeds(adminDb.collection("donation_requests").doc("don_done").delete());
+});

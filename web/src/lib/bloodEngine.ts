@@ -99,6 +99,68 @@ export function compatibleDonorGroups(recipient: BloodGroup, component: BloodCom
   return map[recipient];
 }
 
+export function checkDonorCanAccept(
+  donor: {
+    userId?: string;
+    role?: string;
+    bloodGroup?: string;
+    biologicalSex?: BiologicalSex;
+    lastDonationDateMillis?: number;
+    lastDonationComponent?: string;
+    phone?: string;
+  },
+  req: { userId: string; bloodGroup: string; component: BloodComponent },
+  nowMillis = Date.now()
+): { allowed: boolean; reason: string; code: "OK" | "SELF" | "HOSPITAL" | "COOLDOWN" | "INCOMPATIBLE" | "NO_PHONE" } {
+  if (donor.userId && req.userId === donor.userId) {
+    return { allowed: false, reason: "You cannot accept your own request.", code: "SELF" };
+  }
+  if (donor.role === "HOSPITAL") {
+    return { allowed: false, reason: "Use the hospital response controls instead.", code: "HOSPITAL" };
+  }
+  const lastComp = donor.lastDonationComponent ? (donor.lastDonationComponent as BloodComponent) : null;
+  const daysLeft = daysRemainingToDonate(
+    donor.lastDonationDateMillis || 0,
+    donor.biologicalSex || "OTHER",
+    lastComp,
+    req.component,
+    nowMillis
+  );
+  if (daysLeft > 0) {
+    return {
+      allowed: false,
+      reason: `NBTC recovery period: ${daysLeft} day(s) remaining before your next safe donation. You can still share this request!`,
+      code: "COOLDOWN",
+    };
+  }
+  const donorBg = (donor.bloodGroup || "").trim() as BloodGroup;
+  const reqBg = (req.bloodGroup || "").trim() as BloodGroup;
+  if (donorBg && reqBg && BLOOD_GROUPS.includes(donorBg) && BLOOD_GROUPS.includes(reqBg)) {
+    const compat = compatibleDonorGroups(reqBg, req.component);
+    if (!compat.includes(donorBg)) {
+      return {
+        allowed: false,
+        reason: `Your group (${donorBg}) is not compatible for ${reqBg} (${req.component.replace(/_/g, " ")}). Please share on WhatsApp instead!`,
+        code: "INCOMPATIBLE",
+      };
+    }
+  }
+  if ((donor.phone || "").replace(/\D/g, "").length < 10) {
+    return {
+      allowed: false,
+      reason: "Add a 10-digit phone number in Profile first so the requester can call you.",
+      code: "NO_PHONE",
+    };
+  }
+  return { allowed: true, reason: "", code: "OK" };
+}
+
+export function extractIndianPhone(text?: string | null): string {
+  if (!text) return "";
+  const m = text.match(/(?:\+?91[\s-]?)?([6-9]\d{9}|0\d{2,4}[\s-]?\d{6,8})/);
+  return m ? m[0].replace(/[\s-]/g, "") : "";
+}
+
 export function coarsenCoordinate(coord: number): number {
   return Math.round(coord * 66.6) / 66.6;
 }

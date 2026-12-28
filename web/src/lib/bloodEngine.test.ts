@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  checkDonorCanAccept,
   compatibleDonorGroups,
   computeFraudSignals,
   daysRemainingToDonate,
+  extractIndianPhone,
   haversineKm,
   isEligibleByDate,
   minimumWaitingDays,
   nextEligibleDateMillis,
 } from "./bloodEngine.ts";
+import { getNearbyHospitals } from "../data/hospitals.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -77,4 +80,103 @@ test("fraud heuristic scoring", () => {
   const risky = computeFraudSignals(10, "Send urgent pay via UPI fee", 4);
   assert.equal(risky.score, 100);
   assert.equal(risky.flags.length, 3);
+});
+
+test("getNearbyHospitals never puts distant verified hospital above local hospitals", () => {
+  const bhilaiLat = 21.2288;
+  const bhilaiLon = 81.3499;
+  const registered = [
+    {
+      id: "reg-agartala",
+      hospitalUid: "agartala-uid",
+      name: "Distant Verified Hospital",
+      city: "Agartala",
+      state: "Tripura",
+      address: "Agartala",
+      latitude: 23.8315,
+      longitude: 91.2868,
+      type: "REGISTERED" as const,
+      hasBloodBank: true,
+      verified: true,
+      source: "REGISTERED" as const,
+    },
+    {
+      id: "reg-self",
+      hospitalUid: "self-uid",
+      name: "Bhilai Local Verified Hospital",
+      city: "Bhilai",
+      state: "Chhattisgarh",
+      address: "Junwani, Bhilai",
+      latitude: 21.229,
+      longitude: 81.35,
+      type: "REGISTERED" as const,
+      hasBloodBank: true,
+      verified: true,
+      source: "REGISTERED" as const,
+    },
+  ];
+
+  // Nearby mode excludes 1060 km Agartala hospital completely
+  const localOnly = getNearbyHospitals({ city: "Bhilai", lat: bhilaiLat, lon: bhilaiLon, registered });
+  assert.equal(localOnly.some((h) => h.hospitalUid === "agartala-uid"), false);
+  assert.equal(localOnly[0].hospitalUid, "self-uid");
+
+  // All-India mode still ranks local Bhilai hospitals ahead of Agartala
+  const allIndia = getNearbyHospitals({
+    city: "Bhilai",
+    lat: bhilaiLat,
+    lon: bhilaiLon,
+    registered,
+    includeAllIndia: true,
+  });
+  const agartalaIdx = allIndia.findIndex((h) => h.hospitalUid === "agartala-uid");
+  const mittalIdx = allIndia.findIndex((h) => h.name.includes("Mittal Hospital"));
+  assert.ok(mittalIdx !== -1 && agartalaIdx !== -1 && mittalIdx < agartalaIdx);
+
+  // excludeHospitalUid hides own hospital from partner transfer dropdown
+  const partnersOnly = getNearbyHospitals({
+    city: "Bhilai",
+    lat: bhilaiLat,
+    lon: bhilaiLon,
+    registered,
+    excludeHospitalUid: "self-uid",
+  });
+  assert.equal(partnersOnly.some((h) => h.hospitalUid === "self-uid"), false);
+});
+
+test("checkDonorCanAccept enforces self, cooldown, compatibility, and phone guards", () => {
+  const now = Date.UTC(2026, 11, 29);
+  const baseDonor = {
+    userId: "donor-1",
+    role: "DONOR",
+    bloodGroup: "O-",
+    biologicalSex: "MALE" as const,
+    lastDonationDateMillis: 0,
+    lastDonationComponent: "",
+    phone: "9876543210",
+  };
+  assert.equal(checkDonorCanAccept(baseDonor, { userId: "pat-1", bloodGroup: "A+", component: "PACKED_RBC" }, now).allowed, true);
+  assert.equal(checkDonorCanAccept(baseDonor, { userId: "donor-1", bloodGroup: "O-", component: "WHOLE_BLOOD" }, now).code, "SELF");
+  assert.equal(
+    checkDonorCanAccept({ ...baseDonor, role: "HOSPITAL" }, { userId: "pat-1", bloodGroup: "O-", component: "WHOLE_BLOOD" }, now).code,
+    "HOSPITAL"
+  );
+  assert.equal(
+    checkDonorCanAccept({ ...baseDonor, lastDonationDateMillis: now - 15 * DAY_MS, lastDonationComponent: "WHOLE_BLOOD" }, { userId: "pat-1", bloodGroup: "O-", component: "WHOLE_BLOOD" }, now).code,
+    "COOLDOWN"
+  );
+  assert.equal(
+    checkDonorCanAccept({ ...baseDonor, bloodGroup: "B+" }, { userId: "pat-1", bloodGroup: "O-", component: "WHOLE_BLOOD" }, now).code,
+    "INCOMPATIBLE"
+  );
+  assert.equal(
+    checkDonorCanAccept({ ...baseDonor, phone: "123" }, { userId: "pat-1", bloodGroup: "O-", component: "WHOLE_BLOOD" }, now).code,
+    "NO_PHONE"
+  );
+});
+
+test("extractIndianPhone finds valid mobile/landline in hospital notes", () => {
+  assert.equal(extractIndianPhone("Available at counter. Blood bank phone: 9876543210"), "9876543210");
+  assert.equal(extractIndianPhone("Call +91 9826012345 urgently"), "+919826012345");
+  assert.equal(extractIndianPhone("No phone mentioned here"), "");
 });

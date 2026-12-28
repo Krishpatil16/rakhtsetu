@@ -324,7 +324,7 @@ service cloud.firestore {
       return data.keys().hasOnly([
           'userId', 'hospitalName', 'city', 'latitude', 'longitude',
           'bloodGroup', 'component', 'unitsAvailable', 'verified',
-          'createdAt', 'updatedAt'
+          'expiryDateMillis', 'batchCode', 'createdAt', 'updatedAt'
         ]) &&
         data.userId is string && data.userId.size() <= 128 &&
         data.hospitalName is string && data.hospitalName.size() >= 2 && data.hospitalName.size() <= 140 &&
@@ -335,6 +335,8 @@ service cloud.firestore {
         isValidComponent(data.component) &&
         data.unitsAvailable is int && data.unitsAvailable >= 0 && data.unitsAvailable <= 500 &&
         data.verified is bool &&
+        (!('expiryDateMillis' in data) || (data.expiryDateMillis is number && data.expiryDateMillis >= 0 && data.expiryDateMillis <= 4102444800000)) &&
+        (!('batchCode' in data) || (data.batchCode is string && data.batchCode.size() <= 40)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp &&
         data.updatedAt <= request.time;
@@ -781,7 +783,10 @@ service cloud.firestore {
         allow get: if isSignedIn() && docId == 'details' && (
           isAdmin() ||
           get(/databases/$(database)/documents/blood_requests/$(requestId)).data.userId == request.auth.uid ||
-          exists(/databases/$(database)/documents/blood_requests/$(requestId)/acceptances/$(request.auth.uid))
+          (
+            exists(/databases/$(database)/documents/blood_requests/$(requestId)/acceptances/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/blood_requests/$(requestId)/acceptances/$(request.auth.uid)).data.status == 'ACCEPTED'
+          )
         );
         allow list: if isAdmin();
         allow create, update: if isSignedIn() && docId == 'details' &&
@@ -871,7 +876,7 @@ service cloud.firestore {
         )
       );
 
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() || (isSignedIn() && existing().donorUid == request.auth.uid && existing().status in ['PENDING', 'CANCELLED', 'REJECTED']);
     }
 
     match /hospital_inventory/{itemId} {
@@ -892,13 +897,13 @@ service cloud.firestore {
           isAdmin() &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['verified', 'unitsAvailable', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['verified', 'unitsAvailable', 'expiryDateMillis', 'batchCode', 'updatedAt'])
         ) || (
           existing().userId == request.auth.uid &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
           incoming().verified == existing().verified &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['unitsAvailable', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['unitsAvailable', 'expiryDateMillis', 'batchCode', 'updatedAt'])
         )
       );
 

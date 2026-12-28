@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from "react";
-import { BadgeCheck, Calendar, Globe, HeartHandshake, LocateFixed, MapPin, Search, X } from "lucide-react";
+import { BadgeCheck, Calendar, ClipboardCheck, Globe, HeartHandshake, LocateFixed, MapPin, Search, X } from "lucide-react";
 import { BLOOD_GROUPS, BloodComponent, COMPONENT_OPTIONS, HospitalEntry, UserProfile } from "../lib/types";
 import { nearestCity } from "../data/cities";
 import { fetchLiveOsmHospitals, getNearbyHospitals } from "../data/hospitals";
 import { CityPickerModal } from "./CityPickerModal";
 import { ModalShell } from "./Motion";
+import { RapidPassModal } from "./RapidPassModal";
 
 interface Props {
   profile: UserProfile;
@@ -68,6 +69,7 @@ export const DonateBloodModal: React.FC<Props> = ({
   const [age, setAge] = useState(24);
   const [weightKg, setWeightKg] = useState(60);
   const [healthConfirmed, setHealthConfirmed] = useState(false);
+  const [showRapidPass, setShowRapidPass] = useState(false);
   const [notes, setNotes] = useState("");
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -305,6 +307,14 @@ export const DonateBloodModal: React.FC<Props> = ({
               </label>
             </div>
 
+            <button
+              type="button"
+              className="btn btn-outline btn-sm btn-full"
+              onClick={() => setShowRapidPass(true)}
+            >
+              <ClipboardCheck size={16} /> 60-sec NBTC RapidPass Self-Check
+            </button>
+
             <label className="row" style={{ gap: 10, cursor: "pointer", padding: "6px 2px" }}>
               <input
                 type="checkbox"
@@ -388,6 +398,21 @@ export const DonateBloodModal: React.FC<Props> = ({
             setLat(c.latitude);
             setLon(c.longitude);
             setShowCity(false);
+          }}
+        />
+      )}
+
+      {showRapidPass && (
+        <RapidPassModal
+          age={age}
+          weightKg={weightKg}
+          isApheresis={component === "PLATELETS"}
+          onClose={() => setShowRapidPass(false)}
+          onComplete={(passed) => {
+            if (passed) {
+              setHealthConfirmed(true);
+              onToast("RapidPass cleared! You can submit your slot request.");
+            }
           }}
         />
       )}
